@@ -1,0 +1,1 @@
+300 structurally diverse compounds sampled from the NCI set bundled with RDKit (10-45 heavy atoms). Use this to see shape and property scores pull in different directions.

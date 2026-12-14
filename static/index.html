@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Shape &amp; Profile — 3D alignment with property-profile ranking</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="/static/vendor/3Dmol-min.js"></script>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#161a21; --panel2:#1c222b; --line:#28303b;
+    --ink:#e6eaf0; --dim:#8a97a8; --accent:#4cc9c0; --accent2:#f0a35e;
+    --good:#6fcf7f; --bad:#e2695f; --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  header{padding:12px 18px;border-bottom:1px solid var(--line);display:flex;
+         align-items:baseline;gap:14px;flex-wrap:wrap;background:var(--panel)}
+  header h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.2px}
+  header .sub{color:var(--dim);font-size:12px}
+  .wrap{display:grid;grid-template-columns:392px 1fr;gap:0;height:calc(100vh - 49px)}
+  .side{border-right:1px solid var(--line);overflow-y:auto;padding:14px;background:var(--panel)}
+  .main{display:grid;grid-template-rows:minmax(260px,42%) 1fr;overflow:hidden}
+  .viewerwrap{position:relative;border-bottom:1px solid var(--line);background:#0b0d11}
+  #viewer{position:absolute;inset:0}
+  .viewbar{position:absolute;top:8px;left:8px;z-index:5;display:flex;gap:6px;flex-wrap:wrap}
+  .viewinfo{position:absolute;bottom:8px;left:10px;z-index:5;color:var(--dim);
+            font:12px/1.4 var(--mono);text-shadow:0 1px 3px #000}
+  .results{overflow:auto;padding:10px 14px}
+  fieldset{border:1px solid var(--line);border-radius:7px;margin:0 0 12px;padding:10px 11px}
+  legend{color:var(--accent);font-size:11px;text-transform:uppercase;letter-spacing:.09em;padding:0 5px}
+  label{display:block;font-size:12px;color:var(--dim);margin:7px 0 3px}
+  textarea,input,select,button{font-family:inherit;font-size:13px;color:var(--ink);
+    background:var(--panel2);border:1px solid var(--line);border-radius:5px;padding:6px 8px;width:100%}
+  textarea{font-family:var(--mono);font-size:12px;resize:vertical;min-height:62px}
+  input[type=range]{padding:0;background:none;border:0}
+  button{cursor:pointer;background:var(--panel2)}
+  button:hover{border-color:var(--accent)}
+  button.primary{background:var(--accent);color:#07211f;border-color:var(--accent);font-weight:650}
+  button.primary:disabled{opacity:.5;cursor:not-allowed}
+  .row{display:flex;gap:8px;align-items:center}
+  .row>*{flex:1}
+  .chip{font:12px var(--mono);padding:4px 8px;background:#11151bcc;border:1px solid var(--line);
+        border-radius:5px;cursor:pointer;width:auto;flex:none}
+  .chip.on{border-color:var(--accent);color:var(--accent)}
+  a.chip{display:inline-block;text-decoration:none;color:var(--ink);background:var(--panel2)}
+  a.chip:hover{border-color:var(--accent);color:var(--accent)}
+  table{border-collapse:collapse;width:100%;font-size:12.5px}
+  th,td{text-align:right;padding:5px 7px;border-bottom:1px solid var(--line);white-space:nowrap}
+  th{position:sticky;top:0;background:var(--bg);color:var(--dim);font-weight:600;
+     font-size:11px;text-transform:uppercase;letter-spacing:.05em;cursor:pointer}
+  td.l,th.l{text-align:left}
+  tbody tr{cursor:pointer}
+  tbody tr:hover{background:#1b222c}
+  tbody tr.sel{background:#1f2c33;box-shadow:inset 3px 0 0 var(--accent)}
+  td.num{font-family:var(--mono)}
+  .front{color:var(--accent2)}
+  .bar{height:5px;border-radius:3px;background:#2a3340;overflow:hidden;min-width:46px}
+  .bar>i{display:block;height:100%;background:var(--accent)}
+  .prof{width:100%;font-size:12px}
+  .prof{table-layout:fixed}
+  .prof th,.prof td{padding:2px 2px;border:0}
+  .prof th{position:static;background:none;text-transform:none;letter-spacing:0;cursor:default}
+  .prof input{padding:3px 3px;font-family:var(--mono);font-size:11px;text-align:right;
+              width:100%;min-width:0}
+  .prof td.l{font-size:11.5px;color:var(--ink);font-family:var(--mono)}
+  .prof col.lab{width:64px} .prof col.w{width:34px}
+  progress{width:100%;height:7px}
+  .muted{color:var(--dim);font-size:12px}
+  .err{color:var(--bad);font-size:12px;white-space:pre-wrap}
+  #scatter{background:var(--panel);border:1px solid var(--line);border-radius:7px}
+  .rgwrap{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 18px}
+  .rgcard{width:152px;border:1px solid var(--line);border-radius:7px;padding:6px;
+          background:var(--panel);cursor:pointer}
+  .rgcard:hover{border-color:var(--accent)}
+  .rgcard.sel{border-color:var(--accent2)}
+  .rgcard svg{width:100%;height:auto;display:block}
+  .rgstat{font:11px var(--mono);color:var(--dim);display:flex;justify-content:space-between}
+  .rgpos{font-size:12px;color:var(--accent);letter-spacing:.08em;text-transform:uppercase;
+         border-top:1px solid var(--line);padding-top:8px;margin-top:4px}
+  .corecard{display:flex;gap:14px;align-items:center;background:var(--panel);
+            border:1px solid var(--line);border-radius:8px;padding:10px;margin-bottom:12px}
+  .corecard svg{background:transparent}
+  .warn{color:var(--accent2);font-size:12px;margin-top:4px}
+  .split{display:grid;grid-template-columns:1fr 330px;gap:14px;align-items:start}
+  .tabs{display:flex;gap:6px;margin-bottom:8px}
+  .k{color:var(--dim)}
+  .dlist div{display:flex;align-items:center;gap:7px;margin:3px 0;font-size:12px}
+  .dlist span.n{width:122px;color:var(--dim)}
+  .dlist span.v{width:58px;text-align:right;font-family:var(--mono)}
+  @media (max-width:980px){.wrap{grid-template-columns:1fr;height:auto}
+    .main{height:auto}.viewerwrap{height:330px}.split{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Shape &amp; Profile</h1>
+  <span class="sub">3D Gaussian shape + pharmacophore overlay (RDKit <code>rdShapeAlign</code>)
+    ranked against an editable property profile</span>
+</header>
+
+<div class="wrap">
+  <!-- ------------------------------------------------ controls -->
+  <div class="side">
+    <fieldset>
+      <legend>Query</legend>
+      <label>SMILES or molblock (a 3D molblock keeps its coordinates — paste a crystal pose here)</label>
+      <textarea id="query" spellcheck="false">CC(C)C(=O)COc1nc(N)nc2[nH]cnc12</textarea>
+      <div class="row" style="margin-top:6px">
+        <button class="chip" data-q="CC(C)C(=O)COc1nc(N)nc2[nH]cnc12">purine fragment</button>
+        <button class="chip" data-q="CC(=O)Nc1ccc(O)cc1">paracetamol</button>
+        <button class="chip" data-q="Cn1cnc2c1c(=O)n(C)c(=O)n2C">caffeine</button>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Library</legend>
+      <select id="library"></select>
+      <div class="muted" id="libdesc" style="margin-top:5px"></div>
+      <label>…or paste SMILES / SDF (overrides the selection)</label>
+      <textarea id="libtext" spellcheck="false" placeholder="CCO ethanol&#10;c1ccccc1 benzene"></textarea>
+      <label>…or load a file</label>
+      <input type="file" id="libfile" accept=".smi,.txt,.sdf,.csv">
+    </fieldset>
+
+    <fieldset>
+      <legend>Alignment</legend>
+      <label>Conformers per molecule: <b id="nconfsv">5</b></label>
+      <input type="range" id="nconfs" min="1" max="25" value="5">
+      <label>Optimiser shape/colour balance: <b id="optv">0.50</b>
+        <span class="muted">(1 = shape only)</span></label>
+      <input type="range" id="optparam" min="0" max="1" step="0.05" value="0.5">
+      <div class="row" style="margin-top:8px">
+        <label style="margin:0"><input type="checkbox" id="minimise" checked style="width:auto">
+          MMFF minimise</label>
+        <label style="margin:0"><input type="checkbox" id="usecolour" checked style="width:auto">
+          use colour features</label>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Scoring weights</legend>
+      <label>Shape vs colour inside the 3D score: <b id="wcv">0.5</b></label>
+      <input type="range" id="wcolour" min="0" max="2" step="0.1" value="0.5">
+      <label>3D similarity weight: <b id="w3v">1.0</b></label>
+      <input type="range" id="w3d" min="0" max="3" step="0.1" value="1">
+      <label>Property profile weight: <b id="wpv">1.0</b></label>
+      <input type="range" id="wprop" min="0" max="3" step="0.1" value="1">
+      <label>Combine</label>
+      <select id="combine">
+        <option value="mean">weighted mean (trade-offs allowed)</option>
+        <option value="geometric">geometric mean (one failure sinks it)</option>
+      </select>
+      <label>Skip 3D for compounds below this property score</label>
+      <input type="number" id="prefilter" min="0" max="1" step="0.05" value="0">
+    </fieldset>
+
+    <fieldset>
+      <legend>Property profile</legend>
+      <div class="tabs" id="presets"></div>
+      <label style="margin-top:0">Weight 0 switches a property off. Blank bound = no penalty on
+        that side. Desirability ramps linearly between hard and ideal.</label>
+      <table class="prof">
+        <colgroup><col class="lab"><col class="w"><col><col><col><col></colgroup>
+        <thead><tr><th class="l">prop</th><th>w</th><th>min</th><th>ideal&gt;</th>
+          <th>&lt;ideal</th><th>max</th></tr></thead>
+        <tbody id="profbody"></tbody>
+      </table>
+      <label>Aggregate</label>
+      <select id="profmode">
+        <option value="mean">weighted mean</option>
+        <option value="geometric">weighted geometric mean</option>
+      </select>
+    </fieldset>
+
+    <button class="primary" id="run">Align &amp; rank</button>
+    <div style="margin-top:8px"><progress id="prog" value="0" max="1" hidden></progress>
+      <div class="muted" id="status"></div><div class="err" id="error"></div></div>
+  </div>
+
+  <!-- ------------------------------------------------ output -->
+  <div class="main">
+    <div class="viewerwrap">
+      <div id="viewer"></div>
+      <div class="viewbar">
+        <button class="chip on" id="tgQuery">query</button>
+        <button class="chip" id="tgSurf">query surface</button>
+        <button class="chip" id="tgHs">hydrogens</button>
+        <button class="chip" id="tgSpin">spin</button>
+        <button class="chip" id="tgReset">recentre</button>
+      </div>
+      <div class="viewinfo" id="viewinfo">No pose loaded.</div>
+    </div>
+
+    <div class="results">
+      <div class="tabs" id="viewtabs">
+        <button class="chip on" data-v="hits">ranked hits</button>
+        <button class="chip" data-v="rg">R-groups</button>
+      </div>
+      <div id="panelHits"><div class="split">
+        <div>
+          <div class="row" style="margin-bottom:8px">
+            <div class="muted" id="hitcount"></div>
+            <div style="flex:none"><a id="dlsdf" class="chip" href="#" download>aligned SDF</a>
+              <a id="dlcsv" class="chip" href="#" download>scores CSV</a></div>
+          </div>
+          <table id="hits">
+            <thead><tr>
+              <th class="l" data-k="rank">#</th><th class="l" data-k="name">name</th>
+              <th data-k="shape">shape</th><th data-k="colour">colour</th>
+              <th data-k="score_3d">3D</th><th data-k="property_score">profile</th>
+              <th data-k="score">combined</th><th data-k="mw">MW</th>
+              <th data-k="clogp">cLogP</th><th data-k="tpsa">TPSA</th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div>
+          <canvas id="scatter" width="330" height="300"></canvas>
+          <div class="muted" style="margin:4px 0 10px">3D similarity (x) vs property
+            desirability (y). Orange = Pareto front. Click a point to load its pose.</div>
+          <div id="detail"></div>
+        </div>
+      </div></div>
+
+      <div id="panelRG" hidden>
+        <div class="row" style="margin-bottom:10px;align-items:flex-end">
+          <div style="flex:0 0 110px"><label style="margin-top:0">top hits</label>
+            <input type="number" id="rgTop" value="25" min="2" max="250"></div>
+          <div style="flex:0 0 130px"><label style="margin-top:0">core in &ge; fraction</label>
+            <input type="number" id="rgThresh" value="0.8" min="0.1" max="1" step="0.05"></div>
+          <div><label style="margin-top:0">core SMARTS (blank = find the MCS)</label>
+            <input id="rgCore" spellcheck="false" placeholder="e.g. c1ccc2[nH]cnc2c1"></input></div>
+          <div style="flex:0 0 120px"><button id="rgRun">decompose</button></div>
+        </div>
+        <div id="rgOut"><div class="muted">Run an alignment first, then decompose the
+          ranked hits into a common core and its substituents.</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const PRESETS = {
+  "oral": {},
+  "lead-like": {mw:[150,200,350,420], clogp:[-1,0,3,4], rotb:[null,0,5,8], heavy:[10,14,26,32,1]},
+  "fragment": {mw:[80,120,250,320], clogp:[-1,0,2.5,3.5], hbd:[null,0,2,3],
+               rotb:[null,0,3,5], heavy:[6,10,20,25,1], qed:[null,0.3,1,null]},
+  "CNS-ish": {mw:[150,200,360,450], clogp:[0.5,1.5,3.5,5], tpsa:[5,20,70,90],
+              hbd:[null,0,1,3], rotb:[null,0,5,8]}
+};
+let CFG = null, PROFILE = [], JOB = null, RESULTS = [], SEL = null, POLL = null;
+let sortKey = "score", sortDir = -1;
+
+/* ---------------------------------------------------------- 3D viewer */
+let viewer = null, qModel = null, hModel = null, surf = null;
+let show = {query:true, surface:false, hs:false, spin:false};
+function initViewer(){
+  viewer = $3Dmol.createViewer($("#viewer"), {backgroundColor:"#0b0d11"});
+}
+function styleHit(){
+  if(!hModel) return;
+  hModel.setStyle({}, {stick:{radius:0.16, colorscheme:"cyanCarbon"},
+                       sphere:{scale:0.18, colorscheme:"cyanCarbon"}});
+  if(!show.hs) hModel.setStyle({elem:"H"}, {});
+}
+function styleQuery(){
+  if(!qModel) return;
+  qModel.setStyle({}, show.query ? {stick:{radius:0.13, color:"#9aa6b4"}} : {});
+  if(!show.hs && show.query) qModel.setStyle({elem:"H"}, {});
+}
+function drawSurface(){
+  if(surf){ viewer.removeSurface(surf); surf = null; }
+  if(show.surface && qModel){
+    surf = viewer.addSurface($3Dmol.SurfaceType.MS,
+      {opacity:0.55, color:"#4cc9c0"}, {model:qModel.getID()});
+  }
+}
+function loadQuery(mb){
+  viewer.removeAllModels(); qModel = hModel = null; surf = null;
+  qModel = viewer.addModel(mb, "mol");
+  styleQuery(); drawSurface(); viewer.zoomTo(); viewer.render();
+}
+async function loadPose(rec){
+  if(!JOB) return;
+  const mb = await (await fetch(`/api/jobs/${JOB}/pose/${rec.idx}`)).text();
+  if(hModel){ viewer.removeModel(hModel); hModel = null; }
+  hModel = viewer.addModel(mb, "mol");
+  styleHit(); viewer.render();
+  $("#viewinfo").textContent =
+    `${rec.name}   shape ${rec.shape.toFixed(3)} · colour ${rec.colour.toFixed(3)} · ` +
+    `profile ${rec.property_score.toFixed(3)} · combined ${rec.score.toFixed(3)} · ` +
+    `best of ${rec.n_confs} conformer${rec.n_confs>1?"s":""}`;
+}
+
+/* ---------------------------------------------------------- profile editor */
+const SHORT = {mw:"MW", clogp:"cLogP", tpsa:"TPSA", hbd:"HBD", hba:"HBA", rotb:"RotB",
+               rings_ar:"ArRing", fsp3:"Fsp3", heavy:"Heavy", qed:"QED"};
+function profileRows(){
+  const b = $("#profbody"); b.innerHTML = "";
+  PROFILE.forEach((p, i) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td class="l" title="${p.label}">${SHORT[p.key] || p.label}</td>` +
+      ["weight","lo_hard","lo_ideal","hi_ideal","hi_hard"].map(f =>
+        `<td><input data-i="${i}" data-f="${f}" value="${p[f]===null||p[f]===undefined?"":p[f]}"></td>`
+      ).join("");
+    b.appendChild(tr);
+  });
+  b.oninput = e => {
+    const t = e.target, v = t.value.trim();
+    PROFILE[+t.dataset.i][t.dataset.f] = v === "" ? null : parseFloat(v);
+    if(RESULTS.length) rescore();
+  };
+}
+function applyPreset(name){
+  PROFILE = JSON.parse(JSON.stringify(CFG.profile));
+  const pre = PRESETS[name] || {};
+  for(const [k, v] of Object.entries(pre)){
+    const p = PROFILE.find(x => x.key === k); if(!p) continue;
+    [p.lo_hard, p.lo_ideal, p.hi_ideal, p.hi_hard] = v;
+    if(v.length > 4) p.weight = v[4];
+  }
+  profileRows();
+  document.querySelectorAll("#presets .chip").forEach(c =>
+    c.classList.toggle("on", c.textContent === name));
+  if(RESULTS.length) rescore();
+}
+
+/* ---------------------------------------------------------- local re-scoring
+   Property desirability and the final blend are recomputed in the browser so
+   sliders respond instantly; the server used the same formulas. */
+function desirability(v, s){
+  if(v === null || v === undefined || Number.isNaN(v)) return 0;
+  const {lo_hard:lh, lo_ideal:li, hi_ideal:hi, hi_hard:hh} = s;
+  if(li !== null && li !== undefined && v < li){
+    if(lh === null || lh === undefined) return 1;
+    if(v <= lh) return 0;
+    return (li - lh) <= 0 ? 1 : (v - lh) / (li - lh);
+  }
+  if(hi !== null && hi !== undefined && v > hi){
+    if(hh === null || hh === undefined) return 1;
+    if(v >= hh) return 0;
+    return (hh - hi) <= 0 ? 1 : (hh - v) / (hh - hi);
+  }
+  return 1;
+}
+function rescore(){
+  const wS = +$("#wcolour").value, w3 = +$("#w3d").value, wP = +$("#wprop").value;
+  const cmode = $("#combine").value, pmode = $("#profmode").value;
+  RESULTS.forEach(r => {
+    if(!r.props) return;
+    let num = 0, wsum = 0, lsum = 0;
+    r.desirability = {};
+    PROFILE.forEach(s => {
+      const d = desirability(r.props[s.key], s);
+      r.desirability[s.key] = d;
+      const w = +s.weight || 0; if(w <= 0) return;
+      wsum += w; num += w * d; lsum += w * Math.log(Math.max(d, 1e-13));
+    });
+    r.property_score = wsum <= 0 ? 1
+      : (pmode === "geometric" ? Math.exp(lsum / wsum) : num / wsum);
+    r.score_3d = (1 + wS) <= 0 ? 0 : (r.shape + wS * r.colour) / (1 + wS);
+    if(w3 + wP <= 0) r.score = 0;
+    else if(cmode === "geometric")
+      r.score = Math.exp((w3 * Math.log(Math.max(r.score_3d, 1e-13)) +
+                          wP * Math.log(Math.max(r.property_score, 1e-13))) / (w3 + wP));
+    else r.score = (w3 * r.score_3d + wP * r.property_score) / (w3 + wP);
+  });
+  // Pareto front on (3D, profile)
+  RESULTS.forEach(a => {
+    a.pareto = !RESULTS.some(b => b !== a &&
+      b.score_3d >= a.score_3d && b.property_score >= a.property_score &&
+      (b.score_3d > a.score_3d || b.property_score > a.property_score));
+  });
+  render();
+}
+
+/* ---------------------------------------------------------- rendering */
+function cell(v, d = 3){ return v === null || v === undefined ? "–" : (+v).toFixed(d); }
+function render(){
+  const rows = [...RESULTS].sort((a, b) => {
+    const k = sortKey;
+    const av = (k in a) ? a[k] : (a.props || {})[k];
+    const bv = (k in b) ? b[k] : (b.props || {})[k];
+    if(typeof av === "string") return sortDir * av.localeCompare(bv);
+    return sortDir * ((av ?? -1) - (bv ?? -1));
+  });
+  rows.forEach((r, i) => r.rank = (sortKey === "score" && sortDir === -1) ? i + 1 : r.rank);
+  const tb = $("#hits").tBodies[0];
+  tb.innerHTML = rows.map(r => `
+    <tr data-idx="${r.idx}" class="${SEL === r.idx ? "sel" : ""}">
+      <td class="l num">${r.rank ?? ""}</td>
+      <td class="l" title="${r.smiles}">${r.pareto ? '<span class="front">◆</span> ' : ""}${r.name}</td>
+      <td class="num">${cell(r.shape)}</td><td class="num">${cell(r.colour)}</td>
+      <td class="num">${cell(r.score_3d)}</td><td class="num">${cell(r.property_score)}</td>
+      <td class="num"><b>${cell(r.score)}</b></td>
+      <td class="num">${cell((r.props||{}).mw, 0)}</td>
+      <td class="num">${cell((r.props||{}).clogp, 2)}</td>
+      <td class="num">${cell((r.props||{}).tpsa, 0)}</td>
+    </tr>`).join("");
+  tb.onclick = e => {
+    const tr = e.target.closest("tr"); if(!tr) return;
+    select(+tr.dataset.idx);
+  };
+  $("#hitcount").textContent =
+    `${RESULTS.length} aligned${RESULTS.length ? ` · best combined ${Math.max(...RESULTS.map(r=>r.score)).toFixed(3)}` : ""}`;
+  scatter();
+  if(SEL !== null) detail(RESULTS.find(r => r.idx === SEL));
+}
+function select(idx){
+  SEL = idx;
+  const rec = RESULTS.find(r => r.idx === idx); if(!rec) return;
+  document.querySelectorAll("#hits tbody tr").forEach(tr =>
+    tr.classList.toggle("sel", +tr.dataset.idx === idx));
+  loadPose(rec); detail(rec); scatter();
+}
+function detail(r){
+  if(!r){ $("#detail").innerHTML = ""; return; }
+  const rows = PROFILE.map(s => {
+    const v = (r.props || {})[s.key], d = (r.desirability || {})[s.key] ?? 0;
+    const off = (+s.weight || 0) <= 0;
+    return `<div style="opacity:${off ? .35 : 1}">
+      <span class="n">${s.label}</span>
+      <span class="v">${v === null || v === undefined ? "–" : (+v).toFixed(s.decimals)}</span>
+      <span class="bar" style="flex:1"><i style="width:${(d*100).toFixed(0)}%;
+        background:${d > .66 ? "var(--good)" : d > .33 ? "var(--accent2)" : "var(--bad)"}"></i></span>
+      <span class="v">${d.toFixed(2)}</span></div>`;
+  }).join("");
+  $("#detail").innerHTML =
+    `<div class="muted" style="margin-bottom:4px"><b>${r.name}</b> — desirability breakdown</div>
+     <div class="dlist">${rows}</div>
+     <div class="muted" style="margin-top:6px;font-family:var(--mono);font-size:11px;
+       word-break:break-all">${r.smiles}</div>`;
+}
+function scatter(){
+  const c = $("#scatter"), g = c.getContext("2d");
+  const W = c.width, H = c.height, m = {l:38, r:10, t:10, b:28};
+  g.clearRect(0, 0, W, H);
+  g.strokeStyle = "#28303b"; g.fillStyle = "#8a97a8"; g.font = "10px monospace";
+  g.beginPath(); g.moveTo(m.l, m.t); g.lineTo(m.l, H - m.b); g.lineTo(W - m.r, H - m.b); g.stroke();
+  for(let t = 0; t <= 1.0001; t += 0.25){
+    const x = m.l + t * (W - m.l - m.r), y = H - m.b - t * (H - m.t - m.b);
+    g.strokeStyle = "#1f262f"; g.beginPath(); g.moveTo(m.l, y); g.lineTo(W - m.r, y); g.stroke();
+    g.fillText(t.toFixed(2), 4, y + 3); g.fillText(t.toFixed(2), x - 10, H - m.b + 14);
+  }
+  g.fillStyle = "#8a97a8"; g.fillText("3D similarity →", W - 96, H - 4);
+  const pts = [];
+  RESULTS.forEach(r => {
+    const x = m.l + r.score_3d * (W - m.l - m.r);
+    const y = H - m.b - r.property_score * (H - m.t - m.b);
+    pts.push([x, y, r]);
+    const sel = SEL === r.idx;
+    g.beginPath(); g.arc(x, y, sel ? 5.5 : r.pareto ? 4 : 2.6, 0, 7);
+    g.fillStyle = sel ? "#ffffff" : r.pareto ? "#f0a35e" : "#4cc9c088";
+    g.fill();
+  });
+  c.onclick = e => {
+    const b = c.getBoundingClientRect();
+    const px = e.clientX - b.left, py = e.clientY - b.top;
+    let best = null, bd = 1e9;
+    pts.forEach(([x, y, r]) => { const d = (x-px)**2 + (y-py)**2; if(d < bd){ bd = d; best = r; } });
+    if(best && bd < 400) select(best.idx);
+  };
+}
+
+/* ---------------------------------------------------------- R-groups */
+let RG = null;
+async function rgroups(){
+  if(!JOB || !RESULTS.length){ $("#rgOut").innerHTML =
+    '<div class="muted">Nothing to decompose yet.</div>'; return; }
+  $("#rgOut").innerHTML = '<div class="muted">Finding the common core…</div>';
+  const body = {
+    scored: RESULTS.map(r => ({idx:r.idx, rank:r.rank, shape:r.shape, colour:r.colour,
+      score_3d:r.score_3d, property_score:r.property_score, score:r.score})),
+    core: $("#rgCore").value.trim(), top:+$("#rgTop").value, threshold:+$("#rgThresh").value
+  };
+  const res = await fetch(`/api/jobs/${JOB}/rgroups`,
+    {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  if(!res.ok){ $("#rgOut").innerHTML =
+    `<div class="err">${(await res.json()).detail || res.statusText}</div>`; return; }
+  RG = await res.json();
+  renderRG();
+}
+function renderRG(){
+  const d = RG;
+  if(!d){ return; }
+  if(d.error){ $("#rgOut").innerHTML = `<div class="err">${d.error}</div>`; return; }
+  const head = `<div class="corecard">
+      <div style="flex:0 0 260px">${d.core_svg}</div>
+      <div>
+        <div><b>Common core</b> — ${d.core_atoms} atoms,
+          matched ${d.n_matched} of ${d.n_input} hits, ${d.labels.length} R position${d.labels.length>1?"s":""}</div>
+        <div class="muted" style="font-family:var(--mono);font-size:11px;word-break:break-all;
+          margin-top:4px">${d.core_smarts}</div>
+        ${d.warning ? `<div class="warn">${d.warning}</div>` : ""}
+        <div class="muted" style="margin-top:6px">Each card: mean combined score over the hits
+          carrying that substituent. Click one to load its best compound.</div>
+      </div></div>`;
+  const body = d.labels.map(lab => {
+    const items = d.summary[lab] || [];
+    const cards = items.map(it => `
+      <div class="rgcard" data-idx="${it.best_idx}" title="${it.smiles}">
+        ${it.svg}
+        <div class="rgstat"><span>n=${it.n}</span><span>#${it.best_rank}</span></div>
+        <div class="bar" style="margin:3px 0"><i style="width:${((it.mean_score||0)*100).toFixed(0)}%"></i></div>
+        <div class="rgstat"><span>3D ${(it.mean_3d||0).toFixed(2)}</span>
+          <span>prof ${(it.mean_property||0).toFixed(2)}</span></div>
+        <div class="rgstat"><span>mean</span><span style="color:var(--ink)">${(it.mean_score||0).toFixed(3)}</span></div>
+      </div>`).join("");
+    return `<div class="rgpos">${lab} — ${items.length} substituent${items.length>1?"s":""}</div>
+            <div class="rgwrap">${cards}</div>`;
+  }).join("");
+  $("#rgOut").innerHTML = head + body;
+  $("#rgOut").onclick = e => {
+    const c = e.target.closest(".rgcard"); if(!c) return;
+    document.querySelectorAll(".rgcard").forEach(x => x.classList.remove("sel"));
+    c.classList.add("sel");
+    select(+c.dataset.idx);
+  };
+}
+
+/* ---------------------------------------------------------- run */
+async function run(){
+  $("#error").textContent = ""; $("#run").disabled = true;
+  RESULTS = []; SEL = null; $("#detail").innerHTML = "";
+  const body = {
+    query: $("#query").value,
+    library_id: $("#library").value,
+    library_text: $("#libtext").value,
+    settings: {
+      n_confs: +$("#nconfs").value, minimise: $("#minimise").checked,
+      use_colour: $("#usecolour").checked, opt_param: +$("#optparam").value,
+      w_shape: 1.0, w_colour: +$("#wcolour").value,
+      w_3d: +$("#w3d").value, w_property: +$("#wprop").value,
+      combine_mode: $("#combine").value, profile_mode: $("#profmode").value,
+      prefilter: +$("#prefilter").value, profile: PROFILE
+    }
+  };
+  let res;
+  try{
+    res = await fetch("/api/jobs", {method:"POST", headers:{"Content-Type":"application/json"},
+                                   body: JSON.stringify(body)});
+  }catch(err){ $("#error").textContent = String(err); $("#run").disabled = false; return; }
+  if(!res.ok){
+    $("#error").textContent = (await res.json()).detail || res.statusText;
+    $("#run").disabled = false; return;
+  }
+  const {id, total} = await res.json();
+  JOB = id;
+  $("#dlsdf").href = `/api/jobs/${id}/sdf`; $("#dlcsv").href = `/api/jobs/${id}/csv`;
+  $("#prog").hidden = false; $("#prog").max = total;
+  clearInterval(POLL); POLL = setInterval(() => poll(id), 800); poll(id);
+}
+async function poll(id){
+  const j = await (await fetch(`/api/jobs/${id}?limit=400`)).json();
+  $("#prog").value = j.done;
+  $("#status").textContent =
+    `${j.done}/${j.total} molecules · ${j.elapsed}s${j.n_failed ? ` · ${j.n_failed} skipped` : ""}` +
+    (j.status === "done" ? " · done" : "");
+  if(j.query_molblock && !qModel) loadQuery(j.query_molblock);
+  RESULTS = j.results.filter(r => r.ok);
+  rescore();
+  if(j.status !== "running"){
+    clearInterval(POLL); $("#run").disabled = false;
+    if(j.status === "error") $("#error").textContent = j.error;
+    if(j.failures && j.failures.length)
+      $("#status").textContent += ` (e.g. ${j.failures[0].name}: ${j.failures[0].error})`;
+    if(RESULTS.length && SEL === null) select(RESULTS.reduce((a,b)=>a.score>b.score?a:b).idx);
+  }
+}
+
+/* ---------------------------------------------------------- wiring */
+(async function init(){
+  initViewer();
+  CFG = await (await fetch("/api/config")).json();
+  $("#library").innerHTML = CFG.libraries.map(l =>
+    `<option value="${l.id}">${l.name} (${l.count})</option>`).join("");
+  const desc = () => {
+    const l = CFG.libraries.find(x => x.id === $("#library").value);
+    $("#libdesc").textContent = l ? l.description : "";
+  };
+  $("#library").onchange = desc; desc();
+  $("#presets").innerHTML = Object.keys(PRESETS).map(k =>
+    `<button class="chip">${k}</button>`).join("");
+  $("#presets").onclick = e => { if(e.target.matches(".chip")) applyPreset(e.target.textContent); };
+  applyPreset("oral");
+
+  document.querySelectorAll("[data-q]").forEach(b =>
+    b.onclick = () => { $("#query").value = b.dataset.q; qModel = null; });
+  $("#libfile").onchange = async e => {
+    const f = e.target.files[0]; if(f) $("#libtext").value = await f.text();
+  };
+  const live = {nconfs:["#nconfsv", v=>v], optparam:["#optv", v=>(+v).toFixed(2)],
+                wcolour:["#wcv", v=>(+v).toFixed(1)], w3d:["#w3v", v=>(+v).toFixed(1)],
+                wprop:["#wpv", v=>(+v).toFixed(1)]};
+  for(const [id, [out, fmt]] of Object.entries(live)){
+    const el = document.getElementById(id);
+    el.oninput = () => { $(out).textContent = fmt(el.value);
+      if(RESULTS.length && id !== "nconfs" && id !== "optparam") rescore(); };
+    $(out).textContent = fmt(el.value);
+  }
+  ["combine","profmode"].forEach(id =>
+    document.getElementById(id).onchange = () => { if(RESULTS.length) rescore(); });
+  $("#run").onclick = run;
+  $("#rgRun").onclick = rgroups;
+  $("#viewtabs").onclick = e => {
+    const b = e.target.closest(".chip"); if(!b) return;
+    document.querySelectorAll("#viewtabs .chip").forEach(x =>
+      x.classList.toggle("on", x === b));
+    const rg = b.dataset.v === "rg";
+    $("#panelRG").hidden = !rg; $("#panelHits").hidden = rg;
+    if(rg && !RG && RESULTS.length) rgroups();
+  };
+
+  document.querySelectorAll("#hits thead th").forEach(th => th.onclick = () => {
+    const k = th.dataset.k;
+    sortDir = (sortKey === k) ? -sortDir : (k === "name" ? 1 : -1);
+    sortKey = k; render();
+  });
+  $("#tgQuery").onclick = e => { show.query = !show.query; e.target.classList.toggle("on", show.query);
+    styleQuery(); viewer.render(); };
+  $("#tgSurf").onclick = e => { show.surface = !show.surface;
+    e.target.classList.toggle("on", show.surface); drawSurface(); viewer.render(); };
+  $("#tgHs").onclick = e => { show.hs = !show.hs; e.target.classList.toggle("on", show.hs);
+    styleQuery(); styleHit(); viewer.render(); };
+  $("#tgSpin").onclick = e => { show.spin = !show.spin; e.target.classList.toggle("on", show.spin);
+    viewer.spin(show.spin ? "y" : false); };
+  $("#tgReset").onclick = () => { viewer.zoomTo(); viewer.render(); };
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,1 @@
+First 400 compounds of the congeneric series shipped with RDKit's FreeWilson contrib (ChEMBL assay CHEMBL2321810). Tight SAR series - shape scores cluster high, so the property profile does the discriminating.

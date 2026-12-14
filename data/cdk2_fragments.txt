@@ -1,0 +1,1 @@
+47 purine-like CDK2 fragments (ZINC ids), from RDKit's Fastcluster contrib data. Small and fast - good for a first run.

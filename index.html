@@ -36,11 +36,19 @@
         background:var(--card);border:1px solid var(--line);font-size:12px;color:var(--ink2)}
   .pill b{color:var(--ink);font-weight:600}
 
-  .layout{display:grid;grid-template-columns:366px 1fr;height:calc(100% - 52px)}
+  .layout{display:grid;grid-template-columns:var(--rail-w,366px) 6px 1fr;
+          height:calc(100% - 52px)}
   .rail{background:var(--rail);border-right:1px solid var(--line);display:flex;
         flex-direction:column;min-height:0}
   .railscroll{overflow-y:auto;padding:14px 14px 4px;flex:1;min-height:0}
-  .work{display:grid;grid-template-rows:minmax(220px,38%) 1fr;min-height:0}
+  .work{display:grid;grid-template-rows:var(--viewer-h,38%) 6px 1fr;min-height:0}
+  .gutter{background:var(--rail);position:relative}
+  .gutter:after{content:"";position:absolute;inset:0;background:var(--line)}
+  .gutter:hover:after,.gutter.dragging:after{background:var(--accent)}
+  .gutter.v{cursor:col-resize}
+  .gutter.h{cursor:row-resize}
+  .gutter.v:after{left:2px;right:2px}
+  .gutter.h:after{top:2px;bottom:2px}
 
   /* ----------------------------------------------------------- steps */
   .step{margin-bottom:18px}
@@ -243,6 +251,7 @@
     .rail{border-right:0;border-bottom:1px solid var(--line)}
     .railscroll{overflow:visible;max-height:none}
     .work{display:block;height:auto}
+    .gutter{display:none}
     .tradewrap{grid-template-columns:1fr}
     .panel{overflow:visible}
 
@@ -358,6 +367,10 @@
       </section>
     </div>
 
+    <div style="padding:0 14px 12px">
+      <button class="ghost" id="resetall" style="width:100%">reset settings and profile</button>
+    </div>
+
     <div class="runbar">
       <button class="runbtn" id="run">Align &amp; rank</button>
       <div class="track"><i id="trackfill"></i></div>
@@ -367,6 +380,7 @@
   </aside>
 
   <!-- ============================================================ work -->
+  <div class="gutter v" id="gutterV" title="drag to resize · double-click to reset"></div>
   <section class="work">
     <div class="viewerwrap">
       <div id="viewer"></div>
@@ -385,6 +399,7 @@
       <div class="vcard" id="vcard" hidden></div>
     </div>
 
+    <div class="gutter h" id="gutterH" title="drag to resize · double-click to reset"></div>
     <div class="results">
       <nav class="tabs">
         <button class="tab on" data-v="hits">Hits</button>

@@ -5,6 +5,7 @@
    Model (Grant & Pickup / shape-it):
      every heavy atom carries a spherical Gaussian of height p = 2.7 and
      width alpha = pi * (3p / (4 pi R^3))^(2/3), R = 1.7 A
+     colour features use alpha = 2.0, as RDKit does
 
      overlap of two Gaussians
        V_ij = p^2 * (pi / (ai + aj))^(3/2) * exp(-ai*aj/(ai+aj) * d^2)
@@ -15,18 +16,20 @@
 
        Tanimoto = Vab / (Vaa + Vbb - Vab)
 
-   Colour features use the same maths with R = 1.0 A, and only like types
+   Colour features use the same maths with alpha = 2.0, and only like types
    overlap: donor with donor, acceptor with acceptor, and so on. */
 
 const P_GAUSS = 2.7;
 const R_SHAPE = 1.7;
-const R_COLOUR = 1.0;
 
 function alphaFor(radius) {
   return Math.PI * Math.pow((3 * P_GAUSS) / (4 * Math.PI * radius ** 3), 2 / 3);
 }
 const A_SHAPE = alphaFor(R_SHAPE);
-const A_COLOUR = alphaFor(R_COLOUR);
+/* RDKit's own colour Gaussians use alpha = 2.0 exactly (read off
+   ShapeInput.alpha_vector), which is a hair wider than the 1.0 A sphere this
+   formula would give. Match it rather than derive it. */
+const A_COLOUR = 2.0;
 
 /* Pair prefactor and exponent for two equal-alpha Gaussians. */
 function pairConstants(alpha) {
@@ -337,18 +340,21 @@ function alignConformer(ref, heavyXyz, featureXyz, featureTypes, optParam = 0.5,
     const shift = [p[4], p[5], p[6]];
     const vShape = overlapTransformed(ref.shape, baseShape, null, rot, shift, SHAPE_C, false);
     const tShape = vShape / (ref.vSelfShape + probeShapeSelf - vShape || 1);
+    let vCol = 0;
     let tColour = 0;
     if (ref.vSelfColour > 0 && probeColourSelf > 0) {
-      const vCol = overlapTransformed(
-        ref.colour, baseColour, colourTypes, rot, shift, COLOUR_C, true,
-      );
+      vCol = overlapTransformed(ref.colour, baseColour, colourTypes, rot, shift, COLOUR_C, true);
       tColour = vCol / (ref.vSelfColour + probeColourSelf - vCol || 1);
     }
-    return { tShape, tColour, rot, shift };
+    return { tShape, tColour, vShape, vCol, rot, shift };
   };
+  /* The pose is optimised on raw overlap volumes, not on the Tanimotos, which
+     is what RDKit does: colour volumes are small next to shape volumes, so a
+     mid-range optParam nudges the pose rather than dominating it. Optimising
+     weighted Tanimotos instead pulls poses far off RDKit's. */
   const objective = (p) => {
     const s = scores(p);
-    return optParam * s.tShape + (1 - optParam) * (useColour ? s.tColour : 0);
+    return optParam * s.vShape + (1 - optParam) * (useColour ? s.vCol : 0);
   };
 
   const steps = [0.22, 0.22, 0.22, 0.22, 0.55, 0.55, 0.55];
@@ -389,7 +395,7 @@ function poseCoordinates(allXyz, probeFrame, rot, shift, refFrame) {
   return out;
 }
 
-const CONSTANTS = { P_GAUSS, R_SHAPE, R_COLOUR, A_SHAPE, A_COLOUR };
+const CONSTANTS = { P_GAUSS, R_SHAPE, A_SHAPE, A_COLOUR };
 
 /* Classic-script export so both the page and a worker can use importScripts. */
 globalThis.ShapeMath = {

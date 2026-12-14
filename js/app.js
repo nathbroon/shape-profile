@@ -21,7 +21,7 @@ let sortKey = 'score';
 let sortDir = -1;
 let libraryId = null;
 
-const FEATURE_COLOUR = ['#6fcf88', '#e2695f', '#9b8cf0', '#45c8bf', '#f2a35c', '#aebacb'];
+const FEATURE_COLOUR = ['#6fcf88', '#e2695f', '#9b8cf0', '#45c8bf', '#f2a35c'];
 
 /* Plot range per property: what the curve editor spans. */
 const AXIS = {
@@ -76,10 +76,14 @@ function buildSettings() {
       document.getElementById(`${s.id}v`).textContent = s.dp ? v.toFixed(s.dp) : v;
       if (s.rescore && RESULTS.length) rescore();
       if (!s.rescore) estimate();
+      saveState();
     };
   });
   ['combine', 'profmode'].forEach((id) => {
-    document.getElementById(id).onchange = () => { if (RESULTS.length) rescore(); };
+    document.getElementById(id).onchange = () => {
+      if (RESULTS.length) rescore();
+      saveState();
+    };
   });
 }
 const setting = (id) => +document.getElementById(id).value;
@@ -204,7 +208,7 @@ function refreshQueryCard() {
 let FEATURE_QUERIES = null;
 function countFeatures(mol) {
   if (!FEATURE_QUERIES) FEATURE_QUERIES = Chem.compileFeatures(RDKit);
-  const counts = [0, 0, 0, 0, 0, 0];
+  const counts = Chem.FEATURE_NAMES.map(() => 0);
   const feats = Chem.featureIndices(mol, FEATURE_QUERIES);
   feats.forEach((f) => { counts[f.type] += 1; });
   return counts;
@@ -312,6 +316,7 @@ function bindCurves() {
     if (!b) return;
     PROFILE[+b.dataset.i].weight = +b.dataset.w;
     renderCurves();
+    saveState();
     if (RESULTS.length) rescore();
   });
 
@@ -416,6 +421,7 @@ function renderLibraries() {
     $('#libtext').value = '';
     renderLibraries();
     estimate();
+    saveState();
   };
 }
 
@@ -718,10 +724,18 @@ function styleHit() {
   if (!show.hs) hModel.setStyle({ elem: 'H' }, {});
 }
 function drawSurface() {
-  if (surf) { viewer.removeSurface(surf); surf = null; }
-  if (show.surface && qModel) {
-    surf = viewer.addSurface($3Dmol.SurfaceType.MS,
-      { opacity: 0.5, color: '#45c8bf' }, { model: qModel.getID() });
+  // addSurface returns a promise in 3Dmol 2.x, so holding its return value and
+  // passing it back to removeSurface silently did nothing - clear them all
+  try { viewer.removeAllSurfaces(); } catch (err) { /* older builds */ }
+  surf = null;
+  if (!show.surface || !qModel) { viewer.render(); return; }
+  const res = viewer.addSurface($3Dmol.SurfaceType.MS,
+    { opacity: 0.5, color: '#45c8bf' }, { model: qModel.getID() });
+  if (res && typeof res.then === 'function') {
+    res.then((id) => { surf = id; viewer.render(); }).catch(() => {});
+  } else {
+    surf = res;
+    viewer.render();
   }
 }
 function loadQuery(mb) {
@@ -1086,12 +1100,142 @@ function renderRG() {
   $('#rgOut').innerHTML = head + body;
 }
 
+/* ------------------------------------------------------------- saved state */
+
+const STORE_KEY = 'shape-profile:v1';
+let saveTimer = null;
+
+function saveState() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    try {
+      const settings = {};
+      SETTINGS.forEach((s) => { settings[s.id] = setting(s.id); });
+      localStorage.setItem(STORE_KEY, JSON.stringify({
+        v: 1,
+        profile: PROFILE,
+        settings,
+        combine: $('#combine').value,
+        profmode: $('#profmode').value,
+        minimise: $('#minimise').checked,
+        library: libraryId,
+        query: $('#query').value,
+        tableView,
+        railW: document.documentElement.style.getPropertyValue('--rail-w'),
+        viewerH: document.documentElement.style.getPropertyValue('--viewer-h'),
+      }));
+    } catch (err) { /* private mode, quota - not worth bothering the user */ }
+  }, 400);
+}
+
+function loadState() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); } catch (err) { saved = null; }
+  if (!saved || saved.v !== 1) return false;
+  try {
+    if (Array.isArray(saved.profile) && saved.profile.length) {
+      // keep only the properties this build knows about
+      const byKey = new Map(saved.profile.map((p) => [p.key, p]));
+      PROFILE = Chem.buildProfile(PROP_KEYS, 'oral').map((p) => ({ ...p, ...(byKey.get(p.key) || {}) }));
+    }
+    if (saved.settings) {
+      Object.entries(saved.settings).forEach(([id, v]) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.value = v;
+        el.dispatchEvent(new Event('input'));
+      });
+    }
+    if (saved.combine) $('#combine').value = saved.combine;
+    if (saved.profmode) $('#profmode').value = saved.profmode;
+    $('#minimise').checked = !!saved.minimise;
+    if (saved.query) $('#query').value = saved.query;
+    if (saved.library) libraryId = saved.library;
+    if (saved.tableView) {
+      tableView = true;
+      $('#hitgrid').hidden = true;
+      $('#hittable').hidden = false;
+      $('#toggleview').textContent = 'card view';
+    }
+    if (saved.railW) document.documentElement.style.setProperty('--rail-w', saved.railW);
+    if (saved.viewerH) document.documentElement.style.setProperty('--viewer-h', saved.viewerH);
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
+function resetAll() {
+  try { localStorage.removeItem(STORE_KEY); } catch (err) { /* ignore */ }
+  document.documentElement.style.removeProperty('--rail-w');
+  document.documentElement.style.removeProperty('--viewer-h');
+  SETTINGS.forEach((s) => {
+    const el = document.getElementById(s.id);
+    el.value = s.value;
+    el.dispatchEvent(new Event('input'));
+  });
+  $('#combine').value = 'mean';
+  $('#profmode').value = 'mean';
+  $('#minimise').checked = false;
+  applyPreset('oral');
+  if (viewer) frameView();
+}
+
+/* ------------------------------------------------------------- resizing */
+
+function bindGutters() {
+  const drag = (gutter, apply) => {
+    let active = false;
+    gutter.addEventListener('pointerdown', (e) => {
+      active = true;
+      gutter.classList.add('dragging');
+      gutter.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    });
+    gutter.addEventListener('pointermove', (e) => {
+      if (!active) return;
+      apply(e);
+    });
+    const stop = () => {
+      if (!active) return;
+      active = false;
+      gutter.classList.remove('dragging');
+      viewer.resize();
+      drawScatter();
+      saveState();
+    };
+    gutter.addEventListener('pointerup', stop);
+    gutter.addEventListener('pointercancel', stop);
+  };
+
+  drag($('#gutterV'), (e) => {
+    const w = Math.max(280, Math.min(window.innerWidth - 420, e.clientX));
+    document.documentElement.style.setProperty('--rail-w', `${Math.round(w)}px`);
+  });
+  drag($('#gutterH'), (e) => {
+    const top = $('.work').getBoundingClientRect().top;
+    const h = Math.max(160, Math.min(window.innerHeight - top - 180, e.clientY - top));
+    document.documentElement.style.setProperty('--viewer-h', `${Math.round(h)}px`);
+    viewer.resize();
+  });
+
+  $('#gutterV').ondblclick = () => {
+    document.documentElement.style.removeProperty('--rail-w');
+    viewer.resize(); drawScatter(); saveState();
+  };
+  $('#gutterH').ondblclick = () => {
+    document.documentElement.style.removeProperty('--viewer-h');
+    viewer.resize(); drawScatter(); saveState();
+  };
+}
+
 /* ------------------------------------------------------------------- boot */
 
 function applyPreset(name) {
   PROFILE = Chem.buildProfile(PROP_KEYS, name);
   renderCurves();
   $$('#presets .chip').forEach((c) => c.classList.toggle('on', c.textContent === name));
+  saveState();
   if (RESULTS.length) rescore();
 }
 
@@ -1135,7 +1279,7 @@ function wire() {
   });
   $('#query').addEventListener('input', () => {
     clearTimeout(queryTimer);
-    queryTimer = setTimeout(refreshQueryCard, 350);
+    queryTimer = setTimeout(() => { refreshQueryCard(); saveState(); }, 350);
   });
   $('#libfile').onchange = async (e) => {
     const f = e.target.files[0];
@@ -1150,6 +1294,7 @@ function wire() {
   $('#dlsdf').onclick = exportSDF;
   $('#dlcsv').onclick = exportCSV;
   $('#rgRun').onclick = rgroups;
+  $('#resetall').onclick = resetAll;
 
   $('#presets').onclick = (e) => {
     if (e.target.matches('.chip')) applyPreset(e.target.textContent);
@@ -1177,6 +1322,7 @@ function wire() {
     $('#hittable').hidden = !tableView;
     $('#toggleview').textContent = tableView ? 'card view' : 'table view';
     renderHits();
+    saveState();
   };
   $$('.tab').forEach((t) => {
     t.onclick = () => {
@@ -1242,9 +1388,17 @@ async function boot() {
     LIBRARIES = await (await fetch('data/libraries.json')).json();
   } catch (err) { LIBRARIES = []; }
   libraryId = LIBRARIES.length ? LIBRARIES[0].id : null;
+
+  const restored = loadState();
+  if (!LIBRARIES.some((l) => l.id === libraryId)) {
+    libraryId = LIBRARIES.length ? LIBRARIES[0].id : null;
+  }
+  renderCurves();
   renderLibraries();
+  if (restored) $('#status').textContent = 'settings restored';
 
   wire();
+  bindGutters();
   window.addEventListener('resize', () => {
     viewer.resize();
     if (RESULTS.length) drawScatter();

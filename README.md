@@ -78,9 +78,20 @@ rings, Fsp3, heavy atoms.
 
 RDKit's own Gaussian overlay (`rdShapeAlign`) is not in the WASM build, so the
 overlay is reimplemented in JavaScript: atom-centred Gaussians (p = 2.7,
-R = 1.7 Å), first-order overlap volumes, Tanimoto scoring, six pharmacophore
-feature types at R = 1.0 Å, and a two-phase Nelder-Mead search over six
-starting orientations in the inertial frame.
+R = 1.7 Å), first-order overlap volumes, Tanimoto scoring, five pharmacophore
+feature types with alpha = 2.0, and a two-phase Nelder-Mead search over six
+starting orientations in the inertial frame. The pose is optimised on raw
+overlap volumes rather than on Tanimotos, which is what RDKit does.
+
+The colour model is not guesswork: RDKit's `ShapeInput` exposes every point it
+scores, with a type code and an alpha, so `tools/colour_audit.py` reads its
+feature assignment straight off and compares it with the SMARTS this app uses.
+That comparison is how the definitions here were settled — RDKit's defaults
+turn out to be donor, acceptor, cation, anion and a centroid on **every** ring
+(not only aromatic ones), with no hydrophobe feature at all and fluorine not
+counted as an acceptor. On a 200-molecule NCI sample the SMARTS in
+`js/chem.js` reproduce RDKit's assignment for 234/234 donors, 613/619
+acceptors, 34/35 anions, 59/71 cations and 323/323 ring centroids.
 
 ### Does it agree with RDKit?
 
@@ -89,12 +100,16 @@ same conformers and correlates them:
 
 | library | shape (Spearman) | colour | combined 3D | top-10 overlap |
 | --- | --- | --- | --- | --- |
-| CDK2 fragments (47) | 0.978 | 0.950 | 0.977 | 10/10 |
-| NCI diverse (295) | 0.983 | 0.712 | 0.979 | 8/10 |
+| CDK2 fragments (47) | 0.958 | 0.863 | 0.928 | 9/10 |
+| NCI diverse (295) | 0.985 | 0.854 | 0.987 | 7/10 |
 
-Shape tracks RDKit closely. Colour is looser because the pharmacophore
-definitions are mine (they are in `js/chem.js`, readable and editable) rather
-than the ones compiled into RDKit. The default weighting leans on shape.
+Those are end-to-end: each engine finds its own pose, so they measure the
+pose search as much as the scoring. Scoring alone is much tighter — given
+*identical* poses, `tools/tune_colour.py` puts the colour score at Spearman
+0.999 against RDKit, mean absolute difference 0.001. What is left is the two
+optimisers settling in different local optima on near-symmetric molecules.
+
+Shape tracks RDKit closely and colour now follows it.
 
 Two more honest caveats: a SMILES query gets its 3D coordinates from
 OpenChemLib while the bundled libraries carry ETKDG conformers, so a compound
@@ -104,9 +119,9 @@ are embedded as whatever the generator picks.
 
 ## Speed
 
-Bundled libraries carry six precomputed conformers each, so there is nothing to
-generate at run time: 400 compounds align in a few seconds, spread over up to
-eight Web Workers. Pasting your own SMILES means generating 3D coordinates in
+Bundled libraries carry up to ten precomputed conformers each, so there is
+nothing to generate at run time: the 1017-compound series aligns in about five
+seconds on eight cores, a few hundred compounds in under two. Pasting your own SMILES means generating 3D coordinates in
 the browser, which costs roughly half a second per molecule — fine for tens of
 compounds, slow for hundreds. For big runs use the server version below.
 
@@ -114,25 +129,29 @@ First load pulls about 8 MB of WASM and JavaScript; OpenChemLib (another
 3.5 MB) only loads if you paste structures that need coordinates. Everything
 is cached after the first visit.
 
-## Keyboard and drag-and-drop
+## Working in it
 
-Arrow keys (or `j` / `k`) walk down the ranked hits, loading each pose as you
-go; `Enter` runs a search. Dropping a `.smi` or `.csv` file anywhere on the
-page loads it as the library.
+* Arrow keys (or `j` / `k`) walk down the ranked hits, loading each pose as you
+  go; `Enter` runs a search.
+* Drop a `.smi` or `.csv` file anywhere on the page to load it as the library.
+* Drag the dividers to resize the panes; double-click one to reset it.
+* Your profile, settings, query and pane sizes are remembered between visits —
+  *reset settings and profile* at the bottom of the rail clears them.
 
 ## Bundled libraries
 
 All three ship with RDKit itself:
 
 * `cdk2_fragments` — 47 purine-like CDK2 fragments (ZINC ids)
-* `chembl_series_400` — 400 compounds of a congeneric series (ChEMBL assay
+* `chembl_series_1017` — the full congeneric series (ChEMBL assay
   CHEMBL2321810), where shape saturates and the profile does the work
 * `nci_diverse_300` — a diverse NCI sample, where the two axes disagree
 
-Each ships with up to six ETKDG + MMFF conformers per molecule.
+Each ships with up to ten ETKDG + MMFF conformers per molecule (the app uses
+five by default; raise it in the settings for flexible ligands).
 
 To add your own: drop `name.smi` into `data/`, add an entry to
-`data/libraries.json`, and run `python tools/make_conformers.py 6` to bake its
+`data/libraries.json`, and run `python tools/make_conformers.py 10` to bake its
 conformers.
 
 ## The server version

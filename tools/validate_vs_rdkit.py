@@ -60,7 +60,8 @@ def rdkit_scores(query_block: str, pack: dict, opt_param: float, w_colour: float
     return out
 
 
-def browser_scores(query_block: str, library_id: str, opt_param: float, w_colour: float):
+def browser_scores(query_block: str, library_id: str, opt_param: float, w_colour: float,
+                   effort: int = 0):
     with sync_playwright() as p:
         browser = p.chromium.launch(args=[
             "--no-sandbox", "--use-gl=swiftshader", "--enable-unsafe-swiftshader"])
@@ -71,6 +72,8 @@ def browser_scores(query_block: str, library_id: str, opt_param: float, w_colour
         page.eval_on_selector_all(".lib", f"e=>e.find(x=>x.dataset.id==='{library_id}').click()")
         page.eval_on_selector("#optparam", f"e => {{ e.value = {opt_param}; }}")
         page.eval_on_selector("#wcolour", f"e => {{ e.value = {w_colour}; }}")
+        if effort:
+            page.eval_on_selector("#effort", f"e => {{ e.value = {effort}; }}")
         page.click("#run")
         for _ in range(300):
             page.wait_for_timeout(1000)
@@ -93,11 +96,13 @@ def spearman(a, b):
 
 def main() -> int:
     library = sys.argv[1] if len(sys.argv) > 1 else "cdk2_fragments"
-    opt_param, w_colour = 0.6, 0.5
+    opt_param = float(sys.argv[4]) if len(sys.argv) > 4 else 0.6
+    w_colour = 0.5
     pack = json.loads((ROOT / "data" / f"{library}.confs.json").read_text())
     query_block = pack["mols"][0]["mb"]          # identical pose for both engines
 
-    js = browser_scores(query_block, library, opt_param, w_colour)
+    effort = int(sys.argv[3]) if len(sys.argv) > 3 else 0
+    js = browser_scores(query_block, library, opt_param, w_colour, effort)
     rd = rdkit_scores(query_block, pack, opt_param, w_colour)
     names = [n for n in rd if n in js]
     print(f"{len(names)} molecules compared ({library})")

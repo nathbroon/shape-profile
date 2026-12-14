@@ -11,13 +11,15 @@ Output per library: data/<id>.confs.json
     {"id", "n_confs", "mols": [{"n": name, "s": smiles,
                                 "mb": <molblock of conformer 0>,
                                 "c": [[x,y,z,...], ...]}]}
-Coordinates are rounded to 3 decimals; conformer 0's coordinates live in the
-molblock, the rest are flat arrays in the same atom order.
+Coordinates are rounded to 2 decimals (0.01 A is far finer than the geometry
+itself); conformer 0's coordinates live in the molblock, the rest are flat
+arrays in the same atom order.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -58,27 +60,37 @@ def pack(mol: Chem.Mol) -> dict:
     extra = []
     for cid in conf_ids[1:]:
         pos = mol.GetConformer(cid).GetPositions()
-        extra.append([round(float(v), 3) for xyz in pos for v in xyz])
+        extra.append([round(float(v), 2) for xyz in pos for v in xyz])
     return {"mb": block, "c": extra}
 
 
+def _one(job):
+    smiles, name, n_confs = job
+    mol = ensemble(smiles, n_confs)
+    if mol is None:
+        return None
+    entry = {"n": name or smiles, "s": smiles}
+    entry.update(pack(mol))
+    return entry
+
+
 def build(path: Path, n_confs: int) -> None:
-    rows = []
+    jobs = []
     for line in path.read_text().splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
             continue
         parts = line.replace("\t", " ").split()
-        smiles, name = parts[0], (parts[1] if len(parts) > 1 else "")
-        mol = ensemble(smiles, n_confs)
-        if mol is None:
-            print(f"  skipped {name or smiles}", file=sys.stderr)
-            continue
-        entry = {"n": name or smiles, "s": smiles}
-        entry.update(pack(mol))
-        rows.append(entry)
-        if len(rows) % 50 == 0:
-            print(f"  {len(rows)}…", file=sys.stderr)
+        jobs.append((parts[0], parts[1] if len(parts) > 1 else "", n_confs))
+
+    import multiprocessing as mp
+    rows = []
+    with mp.get_context("fork").Pool(max(1, (os.cpu_count() or 2))) as pool:
+        for i, entry in enumerate(pool.imap(_one, jobs, chunksize=4), 1):
+            if entry is not None:
+                rows.append(entry)
+            if i % 100 == 0:
+                print(f"  {i}/{len(jobs)}…", file=sys.stderr)
     out = DATA / f"{path.stem}.confs.json"
     out.write_text(json.dumps({"id": path.stem, "n_confs": n_confs, "mols": rows},
                               separators=(",", ":")))

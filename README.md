@@ -26,10 +26,17 @@ bounds, linear in between — so a profile is a set of soft requirements rather
 than a filter that throws compounds away. Sliders and bounds re-rank the table
 instantly; only the 3D work needs a new run.
 
+The profile is edited as curves, not numbers: drag the shoulders of each
+desirability function and watch the ranking move. Behind every curve is a
+histogram of where the library actually sits, so you can see whether a bound
+is cutting into the set or floating above it.
+
 Because any single weighting is arbitrary, the app also flags the **Pareto
 front** on (3D similarity, property desirability): the compounds nothing else
-beats on one axis without giving something up on the other. The scatter plot
-shows that trade-off directly.
+beats on one axis without giving something up on the other. The trade-off tab
+plots that directly.
+
+![trade-off](docs/web-tradeoff.png)
 
 The second tab turns the ranked hits into an **R-group table**: it finds the
 MCS over the top hits (or takes a core SMARTS you give it), decomposes against
@@ -50,8 +57,10 @@ the compounds carrying it — SAR read against shape and properties at once.
    cannot be bought back on the other.
 5. **Profile** — presets (oral, lead-like, fragment, CNS-ish) as a starting
    point; edit any bound or weight, weight 0 switches a property off.
-6. Click a row, a scatter point or an R-group card to load that pose in the
-   viewer with the query in grey. Export aligned poses as SDF or scores as CSV.
+6. Click a hit card, a scatter point or an R-group card to load that pose in
+   the viewer with the query in grey. Hits show as structure cards by default;
+   `table view` switches to a dense sortable table. Export aligned poses as SDF
+   or scores as CSV.
 
 Properties: MW, cLogP (Crippen), TPSA, HBD, HBA, rotatable bonds, aromatic
 rings, Fsp3, heavy atoms.

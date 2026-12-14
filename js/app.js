@@ -1,7 +1,8 @@
-/* Main thread: UI, worker pool, scoring, viewer, R-group view.
-   No server - everything runs locally in the browser. */
+/* Main thread: interface, worker pool, scoring, viewer, R-group view.
+   The alignment engine lives in js/shape.js and js/worker.js. */
 
 const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
 
 let RDKit = null;
 let PROFILE = [];
@@ -9,14 +10,81 @@ let PROP_KEYS = [];
 let LIBRARIES = [];
 let RESULTS = [];
 let POSES = new Map();
+let SVGCACHE = new Map();
 let QUERY_MOLBLOCK = '';
 let SEL = null;
 let RG = null;
+let running = false;
+let cardLimit = 24;
+let tableView = false;
 let sortKey = 'score';
 let sortDir = -1;
-let running = false;
+let libraryId = null;
 
-/* ------------------------------------------------------------- workers */
+const FEATURE_COLOUR = ['#6fcf88', '#e2695f', '#9b8cf0', '#45c8bf', '#f2a35c', '#aebacb'];
+
+/* Plot range per property: what the curve editor spans. */
+const AXIS = {
+  mw: [0, 700], clogp: [-3, 8], tpsa: [0, 200], hbd: [0, 8], hba: [0, 16],
+  rotb: [0, 16], rings_ar: [0, 6], fsp3: [0, 1], heavy: [0, 50], qed: [0, 1],
+};
+
+/* --------------------------------------------------------------- settings */
+
+const SETTINGS = [
+  { id: 'nconfs', label: 'Conformers per molecule', min: 1, max: 20, step: 1, value: 3,
+    help: 'More conformers, better poses, more time.' },
+  { id: 'optparam', label: 'Optimiser: shape vs colour', min: 0, max: 1, step: 0.05, value: 0.6,
+    help: '1 fits on shape alone, 0 on pharmacophore features alone.', dp: 2 },
+  { id: 'effort', label: 'Search effort per conformer', min: 80, max: 600, step: 20, value: 220 },
+  { id: 'wcolour', label: 'Colour weight in the 3D score', min: 0, max: 2, step: 0.1, value: 0.5,
+    dp: 1, rescore: true },
+  { id: 'w3d', label: '3D similarity weight', min: 0, max: 3, step: 0.1, value: 1, dp: 1,
+    rescore: true },
+  { id: 'wprop', label: 'Property profile weight', min: 0, max: 3, step: 0.1, value: 1, dp: 1,
+    rescore: true },
+];
+
+function buildSettings() {
+  const sliders = SETTINGS.map((s) => `
+    <label class="hint" style="display:block;margin:10px 0 2px;color:var(--ink2)">
+      ${s.label}: <b id="${s.id}v" style="font-family:var(--mono)">${s.value}</b></label>
+    <input type="range" id="${s.id}" min="${s.min}" max="${s.max}" step="${s.step}"
+      value="${s.value}" style="width:100%">
+    ${s.help ? `<div class="hint">${s.help}</div>` : ''}`).join('');
+  $('#advbody').innerHTML = `${sliders}
+    <label class="hint" style="display:block;margin:12px 0 3px;color:var(--ink2)">
+      Combining 3D and profile</label>
+    <select id="combine">
+      <option value="mean">weighted mean — trade-offs allowed</option>
+      <option value="geometric">geometric mean — one failure sinks it</option>
+    </select>
+    <label class="hint" style="display:block;margin:10px 0 3px;color:var(--ink2)">
+      Combining the properties</label>
+    <select id="profmode">
+      <option value="mean">weighted mean</option>
+      <option value="geometric">weighted geometric mean</option>
+    </select>
+    <label class="hint" style="display:flex;gap:7px;align-items:center;margin-top:11px">
+      <input type="checkbox" id="minimise" style="width:auto"> MMFF minimise conformers
+      <span style="color:var(--dim)">(own compounds only)</span></label>`;
+
+  SETTINGS.forEach((s) => {
+    const el = document.getElementById(s.id);
+    el.oninput = () => {
+      const v = +el.value;
+      document.getElementById(`${s.id}v`).textContent = s.dp ? v.toFixed(s.dp) : v;
+      if (s.rescore && RESULTS.length) rescore();
+      if (!s.rescore) estimate();
+    };
+  });
+  ['combine', 'profmode'].forEach((id) => {
+    document.getElementById(id).onchange = () => { if (RESULTS.length) rescore(); };
+  });
+}
+const setting = (id) => +document.getElementById(id).value;
+
+/* ---------------------------------------------------------------- workers */
 
 const POOL = [];
 let poolReady = null;
@@ -29,8 +97,7 @@ function workerCount() {
 
 function spawnPool() {
   if (poolReady) return poolReady;
-  const n = workerCount();
-  for (let i = 0; i < n; i += 1) POOL.push(new Worker('js/worker.js'));
+  for (let i = 0; i < workerCount(); i += 1) POOL.push(new Worker('js/worker.js'));
   poolReady = Promise.all(POOL.map((w, i) => new Promise((resolve, reject) => {
     const onMsg = (e) => {
       if (e.data.type === 'ready' && e.data.id === i) {
@@ -39,7 +106,7 @@ function spawnPool() {
       }
     };
     w.addEventListener('message', onMsg);
-    w.addEventListener('error', (err) => reject(err));
+    w.addEventListener('error', reject);
     w.postMessage({ cmd: 'init', id: i });
   })));
   return poolReady;
@@ -59,7 +126,292 @@ function askWorker(worker, msg, wantType) {
   });
 }
 
-/* ------------------------------------------------------------- library */
+/* -------------------------------------------------------------- depiction */
+
+function depictMol(mol, w, h) {
+  if (!mol || typeof mol.get_svg_with_highlights !== 'function') return '';
+  try {
+    return mol.get_svg_with_highlights(JSON.stringify({
+      width: w, height: h, backgroundColour: [0, 0, 0, 0],
+      atomColourPalette: {
+        0: [0.9, 0.93, 0.96], 6: [0.9, 0.93, 0.96], 7: [0.42, 0.65, 1], 8: [1, 0.44, 0.4],
+        9: [0.5, 0.85, 0.55], 15: [1, 0.63, 0.3], 16: [0.95, 0.8, 0.3], 17: [0.45, 0.85, 0.5],
+        35: [0.85, 0.55, 0.35], 53: [0.75, 0.5, 0.9], '-1': [0.9, 0.93, 0.96],
+      },
+    }));
+  } catch (err) {
+    return '';
+  }
+}
+
+function depict(text, isQuery, w = 200, h = 130) {
+  const key = `${isQuery ? 'q' : 'm'}|${w}x${h}|${text}`;
+  if (SVGCACHE.has(key)) return SVGCACHE.get(key);
+  let mol = null;
+  let svg = '';
+  try {
+    mol = isQuery ? RDKit.get_qmol(text) : RDKit.get_mol(text);
+    svg = depictMol(mol, w, h);
+  } catch (err) {
+    svg = '';
+  } finally {
+    if (mol) mol.delete();
+  }
+  if (SVGCACHE.size > 1200) SVGCACHE.clear();
+  SVGCACHE.set(key, svg);
+  return svg;
+}
+
+/* ------------------------------------------------------------- query card */
+
+let queryTimer = null;
+
+function refreshQueryCard() {
+  const text = $('#query').value.replace(/\s+$/, '');
+  const meta = $('#qmeta');
+  if (!text.trim()) {
+    $('#qsvg').innerHTML = '';
+    meta.innerHTML = 'Paste SMILES, or a 3D molblock to use an experimental pose.';
+    return;
+  }
+  const isBlock = text.includes('V2000') || text.includes('V3000');
+  let mol = null;
+  try {
+    mol = isBlock
+      ? RDKit.get_mol(text, JSON.stringify({ sanitize: true, removeHs: true }))
+      : RDKit.get_mol(text.trim().split('\n')[0].split(/\s+/)[0]);
+    if (!mol || !mol.is_valid()) throw new Error('bad');
+    $('#qsvg').innerHTML = depictMol(mol, 148, 92);
+    const d = Chem.mapDescriptors(JSON.parse(mol.get_descriptors()));
+    const feats = countFeatures(mol);
+    const chips = feats.map((n, i) => (n
+      ? `<span class="feat"><span class="dot" style="background:${FEATURE_COLOUR[i]}"></span>
+         ${n} ${Chem.FEATURE_NAMES[i]}</span>` : '')).join('');
+    meta.innerHTML = `<b>${isBlock ? '3D molblock' : 'SMILES'}</b> · MW ${Math.round(d.mw)} ·
+      cLogP ${d.clogp.toFixed(1)} · TPSA ${Math.round(d.tpsa)}<br>${chips}`;
+  } catch (err) {
+    $('#qsvg').innerHTML = '';
+    meta.innerHTML = '<span style="color:var(--bad)">Not a structure I can read yet.</span>';
+  } finally {
+    if (mol) mol.delete();
+  }
+}
+
+let FEATURE_QUERIES = null;
+function countFeatures(mol) {
+  if (!FEATURE_QUERIES) FEATURE_QUERIES = Chem.compileFeatures(RDKit);
+  const counts = [0, 0, 0, 0, 0, 0];
+  const feats = Chem.featureIndices(mol, FEATURE_QUERIES);
+  feats.forEach((f) => { counts[f.type] += 1; });
+  return counts;
+}
+
+/* ------------------------------------------------------------ curve editor */
+
+function histogram(key, lo, hi, bins = 30) {
+  const counts = new Array(bins).fill(0);
+  let max = 0;
+  RESULTS.forEach((r) => {
+    const v = (r.props || {})[key];
+    if (v === undefined || v === null) return;
+    let b = Math.floor(((v - lo) / (hi - lo)) * bins);
+    b = Math.max(0, Math.min(bins - 1, b));
+    counts[b] += 1;
+    if (counts[b] > max) max = counts[b];
+  });
+  return { counts, max };
+}
+
+function curveSvg(spec) {
+  const [lo, hi] = AXIS[spec.key] || [0, 1];
+  const W = 300; const H = 44; const pad = 7;
+  const top = 7; const base = 36;
+  const x = (v) => pad + ((Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo)) * (W - 2 * pad);
+  const pts = [];
+  pts.push([pad, spec.lo_hard === null || spec.lo_hard === undefined ? top : base]);
+  if (spec.lo_hard !== null && spec.lo_hard !== undefined) pts.push([x(spec.lo_hard), base]);
+  if (spec.lo_ideal !== null && spec.lo_ideal !== undefined) pts.push([x(spec.lo_ideal), top]);
+  if (spec.hi_ideal !== null && spec.hi_ideal !== undefined) pts.push([x(spec.hi_ideal), top]);
+  if (spec.hi_hard !== null && spec.hi_hard !== undefined) pts.push([x(spec.hi_hard), base]);
+  pts.push([W - pad, spec.hi_hard === null || spec.hi_hard === undefined ? top : base]);
+
+  const line = pts.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join(' ');
+  const area = `${line} L${W - pad} ${base} L${pad} ${base} Z`;
+
+  let bars = '';
+  if (RESULTS.length) {
+    const h = histogram(spec.key, lo, hi);
+    if (h.max) {
+      const bw = (W - 2 * pad) / h.counts.length;
+      bars = h.counts.map((c, i) => (c
+        ? `<rect x="${(pad + i * bw).toFixed(1)}" y="${(base - (c / h.max) * 17).toFixed(1)}"
+             width="${(bw - 0.7).toFixed(1)}" height="${((c / h.max) * 17).toFixed(1)}"
+             fill="#2f3a49"/>` : '')).join('');
+    }
+  }
+
+  const handle = (v, y, kind) => (v === null || v === undefined ? '' :
+    `<circle cx="${x(v).toFixed(1)}" cy="${y}" r="4.2" fill="var(--bg)"
+       stroke="${kind === 'ideal' ? 'var(--accent)' : 'var(--dim)'}" stroke-width="1.6"
+       data-f="${kind === 'ideal' ? '' : ''}"/>`);
+
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" data-key="${spec.key}">
+    <line x1="${pad}" y1="${base}" x2="${W - pad}" y2="${base}" stroke="var(--line)"/>
+    ${bars}
+    <path d="${area}" fill="rgba(69,200,191,.13)"/>
+    <path d="${line}" fill="none" stroke="var(--accent)" stroke-width="1.7"
+      stroke-linejoin="round"/>
+    ${handle(spec.lo_hard, base, 'hard')}${handle(spec.lo_ideal, top, 'ideal')}
+    ${handle(spec.hi_ideal, top, 'ideal')}${handle(spec.hi_hard, base, 'hard')}
+    <text x="${pad}" y="43" fill="var(--dim)" font-size="7">${lo}</text>
+    <text x="${W - pad}" y="43" fill="var(--dim)" font-size="7" text-anchor="end">${hi}</text>
+  </svg>`;
+}
+
+const WEIGHTS = [['off', 0], ['½', 0.5], ['1', 1], ['2', 2]];
+
+function curveMarkup(p, i) {
+  const f = (v) => {
+    if (v === null || v === undefined) return '∞';
+    const n = +v;
+    return Math.abs(n) >= 100 ? n.toFixed(0) : n.toFixed(Math.min(p.decimals, 2));
+  };
+  const w = +p.weight || 0;
+  return `<div class="curve ${w <= 0 ? 'off' : ''}" data-i="${i}">
+    <div class="crow">
+      <span class="nm" title="${p.label}">${p.short}</span>
+      <span class="val">${f(p.lo_hard)}·${f(p.lo_ideal)} – ${f(p.hi_ideal)}·${f(p.hi_hard)}</span>
+      <span class="wsel">${WEIGHTS.map(([lab, val]) =>
+        `<button data-i="${i}" data-w="${val}" class="${Math.abs(w - val) < 0.01 ? 'on' : ''}"
+          title="weight ${val}">${lab}</button>`).join('')}</span>
+    </div>
+    ${curveSvg(p)}
+  </div>`;
+}
+
+function renderCurves() {
+  $('#curves').innerHTML = PROFILE.map((p, i) => curveMarkup(p, i)).join('');
+}
+
+function renderCurve(i) {
+  const node = $(`#curves .curve[data-i="${i}"]`);
+  if (!node) { renderCurves(); return; }
+  const tmp = document.createElement('div');
+  tmp.innerHTML = curveMarkup(PROFILE[i], i);
+  node.replaceWith(tmp.firstElementChild);
+}
+
+function bindCurves() {
+  const host = $('#curves');
+  host.addEventListener('click', (e) => {
+    const b = e.target.closest('.wsel button');
+    if (!b) return;
+    PROFILE[+b.dataset.i].weight = +b.dataset.w;
+    renderCurves();
+    if (RESULTS.length) rescore();
+  });
+
+  let drag = null;
+  const FIELDS = ['lo_hard', 'lo_ideal', 'hi_ideal', 'hi_hard'];
+
+  const valueFromRect = (r, clientX, lo, hi) => {
+    const pad = (7 / 300) * r.width;
+    const t = (clientX - r.left - pad) / (r.width - 2 * pad);
+    return lo + Math.max(0, Math.min(1, t)) * (hi - lo);
+  };
+
+  host.addEventListener('pointerdown', (e) => {
+    const svg = e.target.closest('svg');
+    if (!svg) return;
+    const i = +svg.closest('.curve').dataset.i;
+    const spec = PROFILE[i];
+    const [lo, hi] = AXIS[spec.key] || [0, 1];
+    const v = valueFromRect(svg.getBoundingClientRect(), e.clientX, lo, hi);
+    // grab the nearest defined handle, or revive a missing bound
+    let bestField = null;
+    let bestDist = Infinity;
+    FIELDS.forEach((f) => {
+      const cur = spec[f];
+      const ref = cur === null || cur === undefined
+        ? (f === 'lo_hard' ? lo : f === 'hi_hard' ? hi : null) : cur;
+      if (ref === null) return;
+      const d = Math.abs(ref - v);
+      if (d < bestDist) { bestDist = d; bestField = f; }
+    });
+    if (bestField === null) return;
+    drag = { i, field: bestField, lo, hi, rect: svg.getBoundingClientRect() };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+    e.preventDefault();
+    move(e);
+  });
+
+  const move = (e) => {
+    if (!drag) return;
+    const spec = PROFILE[drag.i];
+    let v = valueFromRect(drag.rect, e.clientX, drag.lo, drag.hi);
+    const dp = spec.decimals;
+    v = +v.toFixed(dp);
+    const g = (f) => (spec[f] === null || spec[f] === undefined ? null : spec[f]);
+    if (drag.field === 'lo_hard') v = Math.min(v, g('lo_ideal') ?? g('hi_ideal') ?? drag.hi);
+    if (drag.field === 'lo_ideal') {
+      v = Math.max(v, g('lo_hard') ?? drag.lo);
+      v = Math.min(v, g('hi_ideal') ?? drag.hi);
+    }
+    if (drag.field === 'hi_ideal') {
+      v = Math.max(v, g('lo_ideal') ?? drag.lo);
+      v = Math.min(v, g('hi_hard') ?? drag.hi);
+    }
+    if (drag.field === 'hi_hard') v = Math.max(v, g('hi_ideal') ?? g('lo_ideal') ?? drag.lo);
+    // dragging a hard bound onto the axis end means "no penalty on this side"
+    if (drag.field === 'lo_hard' && v <= drag.lo + (drag.hi - drag.lo) * 0.012) v = null;
+    if (drag.field === 'hi_hard' && v >= drag.hi - (drag.hi - drag.lo) * 0.012) v = null;
+    spec[drag.field] = v;
+    renderCurve(drag.i);
+    if (RESULTS.length) rescoreSoon();
+  };
+
+  function stop() {
+    if (!drag) return;
+    drag = null;
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', stop);
+    window.removeEventListener('pointercancel', stop);
+    if (RESULTS.length) rescore();
+  }
+}
+
+let rescoreQueued = false;
+function rescoreSoon() {
+  if (rescoreQueued) return;
+  rescoreQueued = true;
+  requestAnimationFrame(() => {
+    rescoreQueued = false;
+    rescore(true);
+    renderHeadStat();
+  });
+}
+
+/* ---------------------------------------------------------------- library */
+
+function renderLibraries() {
+  $('#liblist').innerHTML = LIBRARIES.map((l) => `
+    <div class="lib ${l.id === libraryId ? 'on' : ''}" data-id="${l.id}">
+      <div style="flex:1;min-width:0">
+        <div class="n">${l.name} <span class="c">${l.count}</span></div>
+        <div class="d">${l.description}</div>
+      </div>
+    </div>`).join('');
+  $('#liblist').onclick = (e) => {
+    const el = e.target.closest('.lib');
+    if (!el) return;
+    libraryId = el.dataset.id;
+    $('#libtext').value = '';
+    renderLibraries();
+    estimate();
+  };
+}
 
 function parseLibrary(text) {
   const out = [];
@@ -69,38 +421,39 @@ function parseLibrary(text) {
     const parts = line.replace(/\t/g, ' ').split(/\s+/);
     let [smiles, name] = parts;
     if (parts.length > 1) {
-      // tolerate "name smiles" as well as "smiles name"
       const first = RDKit.get_mol(parts[0]);
       const ok = first && first.is_valid();
       if (first) first.delete();
-      if (!ok) { smiles = parts[1]; name = parts[0]; }
+      if (!ok) { smiles = parts[1]; [name] = parts; }
     }
     out.push({ idx: i, name: name || `mol_${i + 1}`, smiles });
   });
   return out;
 }
 
-/** Bundled libraries ship with precomputed ETKDG/MMFF ensembles, so there is
- *  no conformer generation to do at run time. */
 async function loadBundled(id) {
   const res = await fetch(`data/${id}.confs.json`);
-  if (!res.ok) {
-    // no conformer pack: fall back to generating them in the browser
-    const text = await (await fetch(`data/${id}.smi`)).text();
-    return parseLibrary(text);
-  }
+  if (!res.ok) return parseLibrary(await (await fetch(`data/${id}.smi`)).text());
   const pack = await res.json();
-  return pack.mols.map((m, i) => ({
-    idx: i, name: m.n, smiles: m.s, mb: m.mb, c: m.c || [],
-  }));
+  return pack.mols.map((m, i) => ({ idx: i, name: m.n, smiles: m.s, mb: m.mb, c: m.c || [] }));
 }
 
-/* --------------------------------------------------------------- scoring */
+function estimate() {
+  const own = $('#libtext').value.trim();
+  const lib = LIBRARIES.find((l) => l.id === libraryId);
+  const n = own ? own.split('\n').filter((l) => l.trim()).length : (lib ? lib.count : 0);
+  if (!n) { $('#estimate').textContent = ''; return; }
+  const perMol = own ? 0.5 * setting('nconfs') / 3 : 0.012 * setting('nconfs');
+  const secs = Math.max(0.3, (n * perMol) / workerCount());
+  $('#estimate').textContent = `${n} compounds · about ${secs < 1 ? '<1' : Math.round(secs)}s`;
+}
 
-function rescore() {
-  const wC = +$('#wcolour').value;
-  const w3 = +$('#w3d').value;
-  const wP = +$('#wprop').value;
+/* ---------------------------------------------------------------- scoring */
+
+function rescore(light) {
+  const wC = setting('wcolour');
+  const w3 = setting('w3d');
+  const wP = setting('wprop');
   const cmode = $('#combine').value;
   const pmode = $('#profmode').value;
   RESULTS.forEach((r) => {
@@ -119,101 +472,218 @@ function rescore() {
       && b.score_3d >= a.score_3d && b.property_score >= a.property_score
       && (b.score_3d > a.score_3d || b.property_score > a.property_score));
   });
-  render();
+  RESULTS.sort((a, b) => b.score - a.score);
+  RESULTS.forEach((r, i) => { r.rank = i + 1; });
+  render(light);
 }
 
-/* --------------------------------------------------------------- render */
+/* ---------------------------------------------------------------- render */
 
-const cell = (v, d = 3) => (v === null || v === undefined || Number.isNaN(v) ? '–' : (+v).toFixed(d));
+const fmt = (v, d = 3) => (v === null || v === undefined || Number.isNaN(v) ? '–' : (+v).toFixed(d));
+const barColour = (v) => (v > 0.66 ? 'var(--good)' : v > 0.33 ? 'var(--warm)' : 'var(--bad)');
 
-function render() {
-  const rows = [...RESULTS].sort((a, b) => {
-    const av = (sortKey in a) ? a[sortKey] : (a.props || {})[sortKey];
-    const bv = (sortKey in b) ? b[sortKey] : (b.props || {})[sortKey];
-    if (typeof av === 'string') return sortDir * String(av).localeCompare(String(bv));
-    return sortDir * ((av ?? -1) - (bv ?? -1));
-  });
-  rows.forEach((r, i) => { r.rank = i + 1; });
-  $('#hits').tBodies[0].innerHTML = rows.slice(0, 400).map((r) => `
-    <tr data-idx="${r.idx}" class="${SEL === r.idx ? 'sel' : ''}">
-      <td class="l num">${r.rank}</td>
-      <td class="l" title="${r.smiles}">${r.pareto ? '<span class="front">◆</span> ' : ''}${r.name}</td>
-      <td class="num">${cell(r.shape)}</td><td class="num">${cell(r.colour)}</td>
-      <td class="num">${cell(r.score_3d)}</td><td class="num">${cell(r.property_score)}</td>
-      <td class="num"><b>${cell(r.score)}</b></td>
-      <td class="num">${cell((r.props || {}).mw, 0)}</td>
-      <td class="num">${cell((r.props || {}).clogp, 2)}</td>
-      <td class="num">${cell((r.props || {}).tpsa, 0)}</td>
-    </tr>`).join('');
-  $('#hitcount').textContent = RESULTS.length
-    ? `${RESULTS.length} aligned · best combined ${Math.max(...RESULTS.map((r) => r.score)).toFixed(3)}`
-    : '';
-  scatter();
-  if (SEL !== null) detail(RESULTS.find((r) => r.idx === SEL));
+function render(light) {
+  if (!light) renderCurves();
+  if (!light) renderHits();
+  drawScatter();
+  renderHeadStat();
+  if (SEL !== null) {
+    const rec = RESULTS.find((r) => r.idx === SEL);
+    if (rec) { renderViewerCard(rec); renderDetail(rec); }
+  }
 }
 
-function detail(r) {
-  if (!r) { $('#detail').innerHTML = ''; return; }
+function renderHeadStat() {
+  if (!RESULTS.length) { $('#headstat').innerHTML = ''; return; }
+  const front = RESULTS.filter((r) => r.pareto).length;
+  $('#headstat').innerHTML = `<span class="pill"><b>${RESULTS.length}</b> aligned</span>
+    <span class="pill"><b>${front}</b> on the Pareto front</span>
+    <span class="pill">best <b>${fmt(RESULTS[0].score)}</b></span>`;
+}
+
+function hitCard(r) {
+  const svg = depict(r.smiles, false, 200, 104);
+  const bar = (lab, v, colour) => `<div class="brow"><span class="lab">${lab}</span>
+    <span class="bar"><i style="width:${(v * 100).toFixed(0)}%;background:${colour}"></i></span>
+    <span class="n">${fmt(v, 2)}</span></div>`;
+  return `<div class="hit ${SEL === r.idx ? 'sel' : ''}" data-idx="${r.idx}" title="${r.smiles}">
+    <div class="top"><span class="rk">#${r.rank}
+      ${r.pareto ? '<span class="badge">front</span>' : ''}</span>
+      <span class="sc">${fmt(r.score)}</span></div>
+    <div class="nm">${r.name}</div>
+    ${svg}
+    <div class="bars">
+      ${bar('shape', r.shape, 'var(--accent)')}
+      ${bar('colour', r.colour, 'var(--violet)')}
+      ${bar('profile', r.property_score, barColour(r.property_score))}
+    </div></div>`;
+}
+
+function renderHits() {
+  if (!RESULTS.length) {
+    $('#hitgrid').innerHTML = '';
+    $('#showmore').hidden = true;
+    return;
+  }
+  $('#hitsexplain').textContent = tableView
+    ? 'Every hit, sortable. Click a row to load its pose.'
+    : 'Ranked by the combined score. Click a card to load its aligned pose in the viewer.';
+  if (tableView) {
+    const rows = [...RESULTS].sort((a, b) => {
+      const av = (sortKey in a) ? a[sortKey] : (a.props || {})[sortKey];
+      const bv = (sortKey in b) ? b[sortKey] : (b.props || {})[sortKey];
+      if (typeof av === 'string') return sortDir * String(av).localeCompare(String(bv));
+      return sortDir * ((av ?? -1) - (bv ?? -1));
+    });
+    $('#hits').tBodies[0].innerHTML = rows.slice(0, 500).map((r) => `
+      <tr data-idx="${r.idx}" class="${SEL === r.idx ? 'sel' : ''}">
+        <td class="l num">${r.rank}</td>
+        <td class="l">${r.pareto ? '◆ ' : ''}${r.name}</td>
+        <td class="num">${fmt(r.shape)}</td><td class="num">${fmt(r.colour)}</td>
+        <td class="num">${fmt(r.score_3d)}</td><td class="num">${fmt(r.property_score)}</td>
+        <td class="num"><b>${fmt(r.score)}</b></td>
+        <td class="num">${fmt((r.props || {}).mw, 0)}</td>
+        <td class="num">${fmt((r.props || {}).clogp, 2)}</td>
+        <td class="num">${fmt((r.props || {}).tpsa, 0)}</td></tr>`).join('');
+    $('#showmore').hidden = true;
+    return;
+  }
+  const shown = RESULTS.slice(0, cardLimit);
+  $('#hitgrid').innerHTML = shown.map(hitCard).join('');
+  $('#showmore').hidden = RESULTS.length <= cardLimit;
+  $('#showmore').textContent = `show more (${RESULTS.length - cardLimit} left)`;
+}
+
+function renderViewerCard(r) {
+  const metric = (k, v, colour) => `<div class="metric"><div class="k">${k}</div>
+    <div class="v">${fmt(v)}</div>
+    <div class="mbar"><i style="width:${(v * 100).toFixed(0)}%;background:${colour}"></i></div></div>`;
+  $('#vcard').hidden = false;
+  $('#vcard').innerHTML = `<div class="nm">#${r.rank} ${r.name}</div>
+    <div class="metrics">
+      ${metric('shape', r.shape, 'var(--accent)')}
+      ${metric('colour', r.colour, 'var(--violet)')}
+      ${metric('3D', r.score_3d, 'var(--accent)')}
+      ${metric('profile', r.property_score, barColour(r.property_score))}
+      ${metric('combined', r.score, 'var(--good)')}
+    </div>
+    <div style="font-size:11px;color:var(--dim);text-align:right">best of ${r.n_confs}
+      conformer${r.n_confs > 1 ? 's' : ''}${r.pareto ? '<br>Pareto front' : ''}</div>`;
+}
+
+function renderDetail(r) {
   const rows = PROFILE.map((s) => {
     const v = (r.props || {})[s.key];
     const d = (r.desirability || {})[s.key] ?? 0;
     const off = (+s.weight || 0) <= 0;
-    const colour = d > 0.66 ? 'var(--good)' : d > 0.33 ? 'var(--accent2)' : 'var(--bad)';
-    return `<div style="opacity:${off ? 0.35 : 1}">
+    return `<div style="opacity:${off ? 0.4 : 1}">
       <span class="n">${s.label}</span>
       <span class="v">${v === undefined ? '–' : (+v).toFixed(s.decimals)}</span>
-      <span class="bar" style="flex:1"><i style="width:${(d * 100).toFixed(0)}%;background:${colour}"></i></span>
+      <span class="bar"><i style="width:${(d * 100).toFixed(0)}%;background:${barColour(d)}"></i></span>
       <span class="v">${d.toFixed(2)}</span></div>`;
   }).join('');
-  $('#detail').innerHTML = `<div class="muted" style="margin-bottom:4px"><b>${r.name}</b> —
-    desirability breakdown</div><div class="dlist">${rows}</div>
-    <div class="muted" style="margin-top:6px;font-family:var(--mono);font-size:11px;
-      word-break:break-all">${r.smiles}</div>`;
+  $('#detail').innerHTML = `<h3>#${r.rank} ${r.name}</h3>
+    ${depict(r.smiles, false, 250, 140)}
+    <div class="dlist" style="margin-top:6px">${rows}</div>
+    <div class="smarts" style="max-height:none">${r.smiles}</div>`;
 }
 
-function scatter() {
+/* --------------------------------------------------------------- scatter */
+
+let scatterPoints = [];
+let hoverPoint = null;
+
+function drawScatter() {
   const c = $('#scatter');
+  const box = c.getBoundingClientRect();
+  if (!box.width) return;
+  const dpr = window.devicePixelRatio || 1;
+  const W = Math.round(box.width);
+  const H = Math.round(box.height);
+  if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) {
+    c.width = Math.round(W * dpr);
+    c.height = Math.round(H * dpr);
+  }
   const g = c.getContext('2d');
-  const W = c.width; const H = c.height;
-  const m = { l: 38, r: 10, t: 10, b: 28 };
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const m = { l: 54, r: 18, t: 16, b: 44 };
   g.clearRect(0, 0, W, H);
-  g.strokeStyle = '#28303b'; g.fillStyle = '#8a97a8'; g.font = '10px monospace';
-  g.beginPath(); g.moveTo(m.l, m.t); g.lineTo(m.l, H - m.b); g.lineTo(W - m.r, H - m.b); g.stroke();
-  for (let t = 0; t <= 1.0001; t += 0.25) {
+  g.font = '10px ui-monospace, monospace';
+
+  for (let i = 0; i <= 10; i += 1) {
+    const t = i / 10;
     const x = m.l + t * (W - m.l - m.r);
     const y = H - m.b - t * (H - m.t - m.b);
-    g.strokeStyle = '#1f262f';
+    g.strokeStyle = i % 5 === 0 ? '#36414f' : '#232c38';
     g.beginPath(); g.moveTo(m.l, y); g.lineTo(W - m.r, y); g.stroke();
-    g.fillStyle = '#8a97a8';
-    g.fillText(t.toFixed(2), 4, y + 3);
-    g.fillText(t.toFixed(2), x - 10, H - m.b + 14);
+    g.beginPath(); g.moveTo(x, m.t); g.lineTo(x, H - m.b); g.stroke();
+    if (i % 2 === 0) {
+      g.fillStyle = '#7d8b9e';
+      g.fillText(t.toFixed(1), 26, y + 4);
+      g.fillText(t.toFixed(1), x - 8, H - m.b + 16);
+    }
   }
-  g.fillText('3D similarity →', W - 96, H - 4);
-  const pts = [];
-  RESULTS.forEach((r) => {
+  g.fillStyle = '#aebacb';
+  g.font = '11px -apple-system, system-ui, sans-serif';
+  g.fillText('3D similarity →', W - m.r - 92, H - 10);
+  g.save();
+  g.translate(14, m.t + 118);
+  g.rotate(-Math.PI / 2);
+  g.fillText('property desirability →', 0, 0);
+  g.restore();
+
+  scatterPoints = RESULTS.map((r) => {
     const x = m.l + r.score_3d * (W - m.l - m.r);
     const y = H - m.b - r.property_score * (H - m.t - m.b);
-    pts.push([x, y, r]);
-    const sel = SEL === r.idx;
-    g.beginPath();
-    g.arc(x, y, sel ? 5.5 : r.pareto ? 4 : 2.6, 0, 7);
-    g.fillStyle = sel ? '#ffffff' : r.pareto ? '#f0a35e' : '#4cc9c088';
-    g.fill();
+    return { x, y, r };
   });
-  c.onclick = (e) => {
-    const b = c.getBoundingClientRect();
-    const px = (e.clientX - b.left) * (c.width / b.width);
-    const py = (e.clientY - b.top) * (c.height / b.height);
-    let best = null; let bd = 1e9;
-    pts.forEach(([x, y, r]) => {
-      const d = (x - px) ** 2 + (y - py) ** 2;
-      if (d < bd) { bd = d; best = r; }
-    });
-    if (best && bd < 500) select(best.idx);
-  };
+  // plain points first, then front, then selection
+  scatterPoints.forEach(({ x, y, r }) => {
+    if (r.pareto || SEL === r.idx) return;
+    g.beginPath(); g.arc(x, y, 3.4, 0, 7);
+    g.fillStyle = 'rgba(69,200,191,.45)'; g.fill();
+  });
+  scatterPoints.filter(({ r }) => r.pareto).forEach(({ x, y }) => {
+    g.beginPath(); g.arc(x, y, 5, 0, 7);
+    g.fillStyle = '#f2a35c'; g.fill();
+  });
+  const sel = scatterPoints.find(({ r }) => r.idx === SEL);
+  if (sel) {
+    g.beginPath(); g.arc(sel.x, sel.y, 6.5, 0, 7);
+    g.fillStyle = '#fff'; g.fill();
+    g.strokeStyle = '#45c8bf'; g.lineWidth = 2; g.stroke();
+  }
+  if (hoverPoint) {
+    const { x, y, r } = hoverPoint;
+    const text = `${r.name}  ${fmt(r.score)}`;
+    g.font = '11px ui-monospace, monospace';
+    const w = g.measureText(text).width + 16;
+    const bx = Math.min(Math.max(x - w / 2, m.l), W - m.r - w);
+    const by = y - 28 < m.t ? y + 12 : y - 28;
+    g.fillStyle = '#0d1219ee';
+    g.strokeStyle = '#3a4656';
+    g.lineWidth = 1;
+    g.beginPath(); g.roundRect(bx, by, w, 20, 6); g.fill(); g.stroke();
+    g.fillStyle = '#e8edf4';
+    g.fillText(text, bx + 8, by + 14);
+  }
 }
 
-/* ---------------------------------------------------------------- viewer */
+function scatterHit(e) {
+  const c = $('#scatter');
+  const b = c.getBoundingClientRect();
+  const px = e.clientX - b.left;
+  const py = e.clientY - b.top;
+  let best = null;
+  let bd = 1e9;
+  scatterPoints.forEach((p) => {
+    const d = (p.x - px) ** 2 + (p.y - py) ** 2;
+    if (d < bd) { bd = d; best = p; }
+  });
+  return bd < 225 ? best : null;
+}
+
+/* -------------------------------------------------------------- selection */
 
 let viewer = null; let qModel = null; let hModel = null; let surf = null;
 const show = { query: true, surface: false, hs: false, spin: false };
@@ -225,63 +695,70 @@ function styleQuery() {
 }
 function styleHit() {
   if (!hModel) return;
-  hModel.setStyle({}, { stick: { radius: 0.16, colorscheme: 'cyanCarbon' },
-                        sphere: { scale: 0.18, colorscheme: 'cyanCarbon' } });
+  hModel.setStyle({}, { stick: { radius: 0.17, colorscheme: 'cyanCarbon' },
+                        sphere: { scale: 0.19, colorscheme: 'cyanCarbon' } });
   if (!show.hs) hModel.setStyle({ elem: 'H' }, {});
 }
 function drawSurface() {
   if (surf) { viewer.removeSurface(surf); surf = null; }
   if (show.surface && qModel) {
     surf = viewer.addSurface($3Dmol.SurfaceType.MS,
-      { opacity: 0.55, color: '#4cc9c0' }, { model: qModel.getID() });
+      { opacity: 0.5, color: '#45c8bf' }, { model: qModel.getID() });
   }
 }
 function loadQuery(mb) {
   viewer.removeAllModels(); qModel = null; hModel = null; surf = null;
   qModel = viewer.addModel(mb, 'mol');
-  styleQuery(); drawSurface(); viewer.zoomTo(); viewer.render();
+  styleQuery(); drawSurface();
+  $('#viewempty').hidden = true;
+  frameView();
 }
+
+/* 3Dmol sizes itself from the container, which is not laid out when the page
+   boots, so make it measure again before framing. */
+function frameView() {
+  viewer.resize();
+  try { viewer.center({}, 0); } catch (err) { /* older builds */ }
+  viewer.zoomTo({}, 0);
+  viewer.zoom(0.82, 0);   // leave room for the score card along the bottom
+  viewer.render();
+}
+
 function select(idx) {
-  SEL = idx;
   const rec = RESULTS.find((r) => r.idx === idx);
   if (!rec) return;
-  document.querySelectorAll('#hits tbody tr').forEach((tr) => {
-    tr.classList.toggle('sel', +tr.dataset.idx === idx);
-  });
+  SEL = idx;
   const mb = POSES.get(idx);
   if (mb) {
+    const first = !hModel;
     if (hModel) viewer.removeModel(hModel);
     hModel = viewer.addModel(mb, 'mol');
-    styleHit(); viewer.render();
+    styleHit();
+    if (first) frameView(); else viewer.render();
   }
-  $('#viewinfo').textContent = `${rec.name}   shape ${rec.shape.toFixed(3)} · colour `
-    + `${rec.colour.toFixed(3)} · profile ${rec.property_score.toFixed(3)} · combined `
-    + `${rec.score.toFixed(3)} · best of ${rec.n_confs} conformer${rec.n_confs > 1 ? 's' : ''}`;
-  detail(rec); scatter();
+  renderViewerCard(rec);
+  renderDetail(rec);
+  $$('.hit').forEach((el) => el.classList.toggle('sel', +el.dataset.idx === idx));
+  $$('#hits tbody tr').forEach((el) => el.classList.toggle('sel', +el.dataset.idx === idx));
+  drawScatter();
 }
 
-/* ------------------------------------------------------------------ run */
-
-function looksLikeMolblock(text) {
-  return text.includes('V2000') || text.includes('V3000');
-}
+/* -------------------------------------------------------------------- run */
 
 async function queryMolblock() {
-  // a molblock's first line is its name and may be blank, so only trailing
-  // whitespace is safe to strip here
   const text = $('#query').value.replace(/\s+$/, '');
   if (!text.trim()) throw new Error('No query structure.');
-  if (looksLikeMolblock(text)) {
+  if (text.includes('V2000') || text.includes('V3000')) {
     const parsed = Chem.parseMolblock(text);
     const flat = parsed.xyz.every((v, i) => i % 3 !== 2 || Math.abs(v) < 1e-6);
     if (!flat) return text;
-    throw new Error('That molblock has no 3D coordinates — paste a 3D one or give SMILES.');
+    throw new Error('That molblock is flat — paste one with 3D coordinates, or give SMILES.');
   }
   const smiles = text.trim().split('\n')[0].split(/\s+/)[0];
   const probe = RDKit.get_mol(smiles);
   const valid = probe && probe.is_valid();
   if (probe) probe.delete();
-  if (!valid) throw new Error('Could not parse the query as SMILES or a molblock.');
+  if (!valid) throw new Error('Could not read the query as SMILES or a molblock.');
   const res = await askWorker(POOL[0], { cmd: 'conformer', id: 'q', smiles, nConfs: 1 }, 'conformer');
   if (!res.molblock) throw new Error('Could not generate 3D coordinates for the query.');
   return res.molblock;
@@ -289,43 +766,34 @@ async function queryMolblock() {
 
 async function run() {
   if (running) return;
+  running = true;
   $('#error').textContent = '';
   $('#run').disabled = true;
-  running = true;
-  RESULTS = []; POSES = new Map(); SEL = null; RG = null;
-  $('#detail').innerHTML = ''; render();
+  $('#run').textContent = 'Running…';
+  RESULTS = []; POSES = new Map(); SEL = null; RG = null; cardLimit = 24;
+  $('#vcard').hidden = true;
+  render();
 
   try {
     await spawnPool();
-    const pasted = $('#libtext').value.trim();
-    let items;
-    let live = false;
-    if (pasted) {
-      items = parseLibrary(pasted);
-      live = true;
-    } else {
-      items = await loadBundled($('#library').value);
-    }
-    if (!items.length) throw new Error('No molecules in the library.');
-    if (live) {
-      $('#status').textContent = `${items.length} molecules — generating 3D coordinates `
-        + 'in the browser, which is the slow part';
-    }
+    const own = $('#libtext').value.trim();
+    const items = own ? parseLibrary(own) : await loadBundled(libraryId);
+    if (!items.length) throw new Error('No molecules in that library.');
 
+    $('#status').textContent = own
+      ? 'generating 3D coordinates in the browser…' : 'preparing the query…';
     QUERY_MOLBLOCK = await queryMolblock();
     loadQuery(QUERY_MOLBLOCK);
-    const info = await Promise.all(POOL.map((w) => askWorker(
+    await Promise.all(POOL.map((w) => askWorker(
       w, { cmd: 'reference', id: 'r', molblock: QUERY_MOLBLOCK }, 'reference',
     )));
-    const feats = info[0].info.features || {};
-    const featTxt = Object.entries(feats).map(([k, v]) => `${v} ${k}`).join(', ');
 
     const settings = {
-      nConfs: +$('#nconfs').value,
+      nConfs: setting('nconfs'),
       minimise: $('#minimise').checked,
-      optParam: +$('#optparam').value,
-      maxEvals: +$('#effort').value,
-      wColour: +$('#wcolour').value,
+      optParam: setting('optparam'),
+      maxEvals: setting('effort'),
+      wColour: setting('wcolour'),
       seed: 42,
     };
 
@@ -333,10 +801,6 @@ async function run() {
     let done = 0;
     let failed = 0;
     let lastPaint = 0;
-    $('#prog').hidden = false;
-    $('#prog').max = items.length;
-    $('#prog').value = 0;
-
     const chunks = POOL.map(() => []);
     items.forEach((it, i) => chunks[i % POOL.length].push(it));
 
@@ -351,14 +815,11 @@ async function run() {
             POSES.set(rec.idx, molblock);
             RESULTS.push(rec);
           } else failed += 1;
-          $('#prog').value = done;
-          const secs = ((Date.now() - started) / 1000).toFixed(0);
-          $('#status').textContent = `${done}/${items.length} molecules · ${secs}s`
-            + (failed ? ` · ${failed} skipped` : '')
-            + (featTxt ? ` · query features: ${featTxt}` : '');
-          if (Date.now() - lastPaint > 700) { lastPaint = Date.now(); rescore(); }
+          $('#trackfill').style.width = `${((done / items.length) * 100).toFixed(1)}%`;
+          $('#status').textContent = `${done} / ${items.length}`
+            + `${failed ? ` · ${failed} skipped` : ''}`;
+          if (Date.now() - lastPaint > 600) { lastPaint = Date.now(); rescore(); }
         } else if (msg.type === 'done') {
-          window.LAST_TIMING = msg.timing;
           w.removeEventListener('message', onMsg);
           resolve();
         }
@@ -369,18 +830,20 @@ async function run() {
 
     rescore();
     const secs = ((Date.now() - started) / 1000).toFixed(1);
-    $('#status').textContent = `${done}/${items.length} molecules · ${secs}s · done`
-      + (failed ? ` · ${failed} skipped` : '');
-    if (RESULTS.length) select(RESULTS.reduce((a, b) => (a.score > b.score ? a : b)).idx);
+    $('#status').textContent = `${done} aligned in ${secs}s${failed ? ` · ${failed} skipped` : ''}`;
+    if (RESULTS.length) select(RESULTS[0].idx);
   } catch (err) {
     $('#error').textContent = err.message || String(err);
+    $('#status').textContent = 'stopped';
   } finally {
     running = false;
     $('#run').disabled = false;
+    $('#run').textContent = 'Align & rank';
+    $('#trackfill').style.width = '0';
   }
 }
 
-/* ------------------------------------------------------------- exports */
+/* ---------------------------------------------------------------- exports */
 
 function download(name, text, mime) {
   const blob = new Blob([text], { type: mime });
@@ -392,18 +855,17 @@ function download(name, text, mime) {
 }
 
 function exportSDF() {
-  const ranked = [...RESULTS].sort((a, b) => b.score - a.score);
+  if (!RESULTS.length) return;
   const parts = [];
   if (QUERY_MOLBLOCK) parts.push(`${QUERY_MOLBLOCK}\n>  <role>\nquery\n\n$$$$`);
-  ranked.forEach((r) => {
+  RESULTS.forEach((r) => {
     const mb = POSES.get(r.idx);
     if (!mb) return;
     const tags = [
-      ['rank', r.rank], ['shape_tanimoto', r.shape.toFixed(4)],
-      ['colour_tanimoto', r.colour.toFixed(4)], ['score_3d', r.score_3d.toFixed(4)],
-      ['property_score', r.property_score.toFixed(4)],
-      ['combined_score', r.score.toFixed(4)], ['pareto_front', r.pareto ? 1 : 0],
-      ['smiles', r.smiles],
+      ['rank', r.rank], ['shape_tanimoto', fmt(r.shape, 4)],
+      ['colour_tanimoto', fmt(r.colour, 4)], ['score_3d', fmt(r.score_3d, 4)],
+      ['property_score', fmt(r.property_score, 4)], ['combined_score', fmt(r.score, 4)],
+      ['pareto_front', r.pareto ? 1 : 0], ['smiles', r.smiles],
     ].concat(Object.entries(r.props || {}).map(([k, v]) => [`prop_${k}`, v]));
     parts.push(`${mb}\n${tags.map(([k, v]) => `>  <${k}>\n${v}\n`).join('\n')}\n$$$$`);
   });
@@ -411,33 +873,30 @@ function exportSDF() {
 }
 
 function exportCSV() {
-  const ranked = [...RESULTS].sort((a, b) => b.score - a.score);
-  const keys = PROP_KEYS;
-  const head = ['rank', 'name', 'smiles', 'shape', 'colour', 'score_3d',
-    'property_score', 'combined_score', 'pareto'].concat(keys);
+  if (!RESULTS.length) return;
+  const head = ['rank', 'name', 'smiles', 'shape', 'colour', 'score_3d', 'property_score',
+    'combined_score', 'pareto'].concat(PROP_KEYS);
   const lines = [head.join(',')];
-  ranked.forEach((r) => {
-    const row = [r.rank, `"${r.name}"`, r.smiles, r.shape.toFixed(4), r.colour.toFixed(4),
-      r.score_3d.toFixed(4), r.property_score.toFixed(4), r.score.toFixed(4),
-      r.pareto ? 1 : 0].concat(keys.map((k) => (r.props || {})[k] ?? ''));
-    lines.push(row.join(','));
+  RESULTS.forEach((r) => {
+    lines.push([r.rank, `"${r.name}"`, r.smiles, fmt(r.shape, 4), fmt(r.colour, 4),
+      fmt(r.score_3d, 4), fmt(r.property_score, 4), fmt(r.score, 4), r.pareto ? 1 : 0]
+      .concat(PROP_KEYS.map((k) => (r.props || {})[k] ?? '')).join(','));
   });
   download('shape_profile_hits.csv', lines.join('\n'), 'text/csv');
 }
 
-/* ------------------------------------------------------------ R-groups */
+/* -------------------------------------------------------------- R-groups */
 
 function rgroups() {
   if (!RESULTS.length) {
-    $('#rgOut').innerHTML = '<div class="muted">Nothing to decompose yet.</div>';
+    $('#rgOut').innerHTML = '<div class="explain">Run a search first.</div>';
     return;
   }
   if (typeof RDKit.get_rgd !== 'function') {
-    $('#rgOut').innerHTML = '<div class="err">This RDKit build has no R-group '
-      + 'decomposition.</div>';
+    $('#rgOut').innerHTML = '<div class="err">This RDKit build has no R-group decomposition.</div>';
     return;
   }
-  $('#rgOut').innerHTML = '<div class="muted">Finding the common core…</div>';
+  $('#rgOut').innerHTML = '<div class="explain">Finding the common core…</div>';
   setTimeout(() => {
     try { RG = decomposeHits(); renderRG(); } catch (err) {
       $('#rgOut').innerHTML = `<div class="err">${err.message || err}</div>`;
@@ -445,9 +904,29 @@ function rgroups() {
   }, 30);
 }
 
+/* An MCS can end on a single atom of a ring. R-group decomposition then cuts
+   that ring open and the substituent comes back with two attachment points,
+   which reads as nonsense in an SAR table. Trim those terminal ring atoms off
+   the core, keeping whole rings on the substituent side. */
+function trimDanglingRingAtoms(smarts) {
+  let out = smarts;
+  for (let i = 0; i < 4; i += 1) {
+    const before = out;
+    out = out.replace(/[-=:~]&!@\[#\d+&R\](?=\)|$)/g, '')
+      .replace(/^\[#\d+&R\][-=:~]&!@/, '')
+      .replace(/\(\)/g, '');
+    if (out === before) break;
+    const test = RDKit.get_qmol(out);
+    const ok = test && test.is_valid && test.is_valid();
+    if (test) test.delete();
+    if (!ok) { out = before; break; }
+  }
+  return out || smarts;
+}
+
 function decomposeHits() {
   const top = Math.max(2, +$('#rgTop').value || 25);
-  const hits = [...RESULTS].sort((a, b) => b.score - a.score).slice(0, top);
+  const hits = RESULTS.slice(0, top);
   const mols = [];
   const keep = [];
   hits.forEach((r) => {
@@ -457,33 +936,35 @@ function decomposeHits() {
   if (mols.length < 2) throw new Error('Need at least two hits to decompose.');
 
   let smarts = $('#rgCore').value.trim();
-  if (!smarts) {
+  const auto = !smarts;
+  if (auto) {
     const list = new RDKit.MolList();
     mols.forEach((m) => list.append(m));
-    const details = JSON.stringify({
-      RingMatchesRingOnly: true, CompleteRingsOnly: true, Timeout: 15, Threshold: 0.8,
-    });
-    try { smarts = RDKit.get_mcs_as_smarts(list, details); } catch (err) {
+    try {
+      smarts = RDKit.get_mcs_as_smarts(list, JSON.stringify({
+        RingMatchesRingOnly: true, CompleteRingsOnly: true, Timeout: 15, Threshold: 0.8,
+      }));
+    } catch (err) {
       smarts = RDKit.get_mcs_as_smarts(list);
     }
     if (typeof smarts === 'string' && smarts.startsWith('{')) {
-      smarts = (JSON.parse(smarts).smarts) || '';
+      smarts = JSON.parse(smarts).smarts || '';
     }
+    if (!smarts) throw new Error('No common substructure across these hits — try fewer hits, '
+      + 'or type a core SMARTS.');
+    smarts = trimDanglingRingAtoms(smarts);
   }
-  if (!smarts) throw new Error('No common substructure across these hits — try fewer hits, '
-    + 'or give a core SMARTS.');
-  if (!$('#rgCore').value.trim()) smarts = trimDanglingRingAtoms(smarts);
 
   const core = RDKit.get_qmol(smarts);
   if (!core) throw new Error('Could not parse that core SMARTS.');
   let rgd = null;
   try {
     rgd = RDKit.get_rgd(core, JSON.stringify({
-      removeAllHydrogenRGroups: true, removeHydrogensPostMatch: true,
-      onlyMatchAtRGroups: false,
+      removeAllHydrogenRGroups: true, removeHydrogensPostMatch: true, onlyMatchAtRGroups: false,
     }));
   } catch (err) { rgd = null; }
   if (!rgd) rgd = RDKit.get_rgd(core);
+
   const used = [];
   mols.forEach((m, i) => {
     let added = -1;
@@ -510,21 +991,19 @@ function decomposeHits() {
     if (!rec) return;
     labels.forEach((lab) => {
       const frag = row[lab];
-      // the WASM build hands back molecule handles, not strings
       let smi = '';
       if (typeof frag === 'string') smi = frag;
       else if (frag && typeof frag.get_smiles === 'function') {
         try { smi = frag.get_smiles(); } catch (err) { smi = ''; }
       }
-      if (!smi || smi === '[H][*:' ) return;
+      if (!smi) return;
       if ((smi.match(/\[\*:/g) || []).length > 1) broken = true;
       if (!groups[lab].has(smi)) groups[lab].set(smi, []);
       groups[lab].get(smi).push(rec);
     });
   });
-  const coreHandle = rows[0] && rows[0].Core;
-  const coreSvg = depictMol(coreHandle, 260, 190) || depict(smarts, true, 260, 190);
 
+  const coreSvg = depictMol(rows[0] && rows[0].Core, 260, 190) || depict(smarts, true, 260, 190);
   rows.forEach((row) => Object.values(row).forEach((v) => {
     if (v && typeof v.delete === 'function') { try { v.delete(); } catch (err) { /* gone */ } }
   }));
@@ -537,7 +1016,7 @@ function decomposeHits() {
       const best = members.reduce((a, b) => (a.score > b.score ? a : b));
       const isH = /^\[H\]\[\*:\d+\]$/.test(smi);
       items.push({
-        smiles: smi, n: members.length, isH, svg: isH ? '' : depict(smi),
+        smiles: smi, n: members.length, isH, svg: isH ? '' : depict(smi, false, 150, 84),
         mean_3d: mean('score_3d'), mean_property: mean('property_score'),
         mean_score: mean('score'), best_idx: best.idx, best_rank: best.rank,
       });
@@ -546,75 +1025,23 @@ function decomposeHits() {
     summary[lab] = items;
   });
 
-  const coreAtoms = (smarts.match(/#\d+/g) || []).length || null;
+  const nInput = mols.length;
   mols.forEach((m) => m.delete());
   core.delete();
-  return { smarts, coreSvg, coreAtoms, labels, summary,
-           nInput: mols.length, nMatched: used.length, broken };
-}
-
-/* An MCS can end on a single atom of a ring. R-group decomposition then cuts
-   that ring open and the substituent comes back with two attachment points,
-   which reads as nonsense in an SAR table. Trim those terminal ring atoms off
-   the core SMARTS, keeping whole rings on the substituent side. */
-function trimDanglingRingAtoms(smarts) {
-  let out = smarts;
-  for (let i = 0; i < 4; i += 1) {
-    const before = out;
-    // a ring atom reached by a non-ring bond, at the end of the string or of
-    // a branch, is a ring the MCS only clipped one atom of
-    out = out.replace(/[-=:~]&!@\[#\d+&R\](?=\)|$)/g, '')
-      .replace(/^\[#\d+&R\][-=:~]&!@/, '')
-      .replace(/\(\)/g, '');
-    if (out === before) break;
-    const test = RDKit.get_qmol(out);
-    const ok = test && test.is_valid && test.is_valid();
-    if (test) test.delete();
-    if (!ok) { out = before; break; }
-  }
-  return out || smarts;
-}
-
-function depictMol(mol, w = 132, h = 96) {
-  if (!mol || typeof mol.get_svg_with_highlights !== 'function') return '';
-  try {
-    const details = JSON.stringify({
-      width: w, height: h, backgroundColour: [0, 0, 0, 0],
-      atomColourPalette: { 0: [0.88, 0.91, 0.94], 6: [0.88, 0.91, 0.94],
-        7: [0.47, 0.67, 1], 8: [1, 0.45, 0.42], 9: [0.52, 0.85, 0.55],
-        15: [1, 0.63, 0.3], 16: [0.95, 0.8, 0.3], 17: [0.45, 0.85, 0.5],
-        35: [0.85, 0.55, 0.35], 53: [0.75, 0.5, 0.9], '-1': [0.88, 0.91, 0.94] },
-    });
-    return mol.get_svg_with_highlights(details);
-  } catch (err) {
-    return '';
-  }
-}
-
-function depict(smilesOrSmarts, isQuery, w = 132, h = 96) {
-  let mol = null;
-  try {
-    mol = isQuery ? RDKit.get_qmol(smilesOrSmarts) : RDKit.get_mol(smilesOrSmarts);
-    return depictMol(mol, w, h);
-  } catch (err) {
-    return '';
-  } finally {
-    if (mol) mol.delete();
-  }
+  return { smarts, coreSvg, labels, summary, nInput, nMatched: used.length, broken };
 }
 
 function renderRG() {
   const d = RG;
   const head = `<div class="corecard">
-    <div style="flex:0 0 260px">${d.coreSvg}</div>
-    <div style="flex:1 1 260px">
-      <div><b>Common core</b> — matched ${d.nMatched} of ${d.nInput} hits,
+    <div>${d.coreSvg}</div>
+    <div style="flex:1;min-width:240px">
+      <div style="font-size:14px"><b>Common core</b> — matched ${d.nMatched} of ${d.nInput} hits,
         ${d.labels.length} R position${d.labels.length > 1 ? 's' : ''}</div>
-      <div class="muted" style="font-family:var(--mono);font-size:11px;word-break:break-all;
-        margin-top:4px">${d.smarts}</div>
+      <div class="smarts">${d.smarts}</div>
       ${d.broken ? '<div class="warn">Some substituents have two attachment points: the core '
-        + 'ends inside a ring, so that ring was cut open. Give a core SMARTS to fix it.</div>' : ''}
-      <div class="muted" style="margin-top:6px">Each card: mean combined score over the hits
+        + 'ends inside a ring. Type a core SMARTS to fix it.</div>' : ''}
+      <div class="explain" style="margin:7px 0 0">Each card averages the scores of the hits
         carrying that substituent. Click one to load its best compound.</div>
     </div></div>`;
   const body = d.labels.map((lab) => {
@@ -622,143 +1049,103 @@ function renderRG() {
     const cards = items.map((it) => `
       <div class="rgcard" data-idx="${it.best_idx}" title="${it.smiles}">
         ${it.isH ? '<div class="rgh">— H<br><span>unsubstituted</span></div>' : it.svg}
-        <div class="rgstat"><span>n=${it.n}</span><span>#${it.best_rank}</span></div>
-        <div class="bar" style="margin:3px 0"><i style="width:${(it.mean_score * 100).toFixed(0)}%"></i></div>
+        <div class="rgstat"><span>n = ${it.n}</span><span>#${it.best_rank}</span></div>
+        <div class="mbar" style="margin:4px 0"><i style="width:${(it.mean_score * 100).toFixed(0)}%;
+          background:var(--accent)"></i></div>
         <div class="rgstat"><span>3D ${it.mean_3d.toFixed(2)}</span>
           <span>prof ${it.mean_property.toFixed(2)}</span></div>
-        <div class="rgstat"><span>mean</span>
-          <span style="color:var(--ink)">${it.mean_score.toFixed(3)}</span></div>
+        <div class="rgstat"><span>mean</span><b>${it.mean_score.toFixed(3)}</b></div>
       </div>`).join('');
-    return `<div class="rgpos">${lab} — ${items.length} substituent${items.length > 1 ? 's' : ''}</div>
+    return `<div class="rgpos">${lab} · ${items.length} substituent${items.length > 1 ? 's' : ''}</div>
             <div class="rgwrap">${cards}</div>`;
   }).join('');
   $('#rgOut').innerHTML = head + body;
-  $('#rgOut').onclick = (e) => {
-    const c = e.target.closest('.rgcard');
-    if (!c) return;
-    document.querySelectorAll('.rgcard').forEach((x) => x.classList.remove('sel'));
-    c.classList.add('sel');
-    select(+c.dataset.idx);
-  };
 }
 
-/* -------------------------------------------------------- profile editor */
-
-function profileRows() {
-  const b = $('#profbody');
-  b.innerHTML = PROFILE.map((p, i) => `<tr>
-    <td class="l" title="${p.label}">${p.short}</td>
-    ${['weight', 'lo_hard', 'lo_ideal', 'hi_ideal', 'hi_hard'].map((f) => `<td>
-      <input data-i="${i}" data-f="${f}"
-        value="${p[f] === null || p[f] === undefined ? '' : p[f]}"></td>`).join('')}
-  </tr>`).join('');
-  b.oninput = (e) => {
-    const t = e.target;
-    const v = t.value.trim();
-    PROFILE[+t.dataset.i][t.dataset.f] = v === '' ? null : parseFloat(v);
-    if (RESULTS.length) rescore();
-  };
-}
+/* ------------------------------------------------------------------- boot */
 
 function applyPreset(name) {
   PROFILE = Chem.buildProfile(PROP_KEYS, name);
-  profileRows();
-  document.querySelectorAll('#presets .chip').forEach((c) => {
-    c.classList.toggle('on', c.textContent === name);
-  });
+  renderCurves();
+  $$('#presets .chip').forEach((c) => c.classList.toggle('on', c.textContent === name));
   if (RESULTS.length) rescore();
 }
 
-/* ------------------------------------------------------------------ boot */
-
-async function boot() {
-  viewer = $3Dmol.createViewer($('#viewer'), { backgroundColor: '#0b0d11' });
-  RDKit = await initRDKitModule({ locateFile: () => 'vendor/RDKit_minimal.wasm' });
-
-  // which descriptors this build gives us decides the profile rows
-  const probe = RDKit.get_mol('CC(=O)Nc1ccc(O)cc1');
-  const props = Chem.mapDescriptors(JSON.parse(probe.get_descriptors()));
-  probe.delete();
-  PROP_KEYS = Object.keys(Chem.DEFAULT_PROFILE).filter((k) => k in props);
-  applyPresetList();
-  applyPreset('oral');
-
-  try {
-    LIBRARIES = await (await fetch('data/libraries.json')).json();
-  } catch (err) { LIBRARIES = []; }
-  $('#library').innerHTML = LIBRARIES.map((l) =>
-    `<option value="${l.id}">${l.name} (${l.count})</option>`).join('');
-  const desc = () => {
-    const l = LIBRARIES.find((x) => x.id === $('#library').value);
-    $('#libdesc').textContent = l ? l.description : '';
-  };
-  $('#library').onchange = desc; desc();
-
-  wire();
-  $('#boot').remove();
-  spawnPool();   // warm the workers while the user sets things up
-}
-
-function applyPresetList() {
-  $('#presets').innerHTML = Object.keys(Chem.PRESETS)
-    .map((k) => `<button class="chip">${k}</button>`).join('');
-  $('#presets').onclick = (e) => {
-    if (e.target.matches('.chip')) applyPreset(e.target.textContent);
-  };
-}
-
 function wire() {
-  document.querySelectorAll('[data-q]').forEach((b) => {
-    b.onclick = () => { $('#query').value = b.dataset.q; };
+  $$('[data-q]').forEach((b) => {
+    b.onclick = () => { $('#query').value = b.dataset.q; refreshQueryCard(); };
+  });
+  $('#query').addEventListener('input', () => {
+    clearTimeout(queryTimer);
+    queryTimer = setTimeout(refreshQueryCard, 350);
   });
   $('#libfile').onchange = async (e) => {
     const f = e.target.files[0];
-    if (f) $('#libtext').value = await f.text();
+    if (!f) return;
+    $('#libtext').value = await f.text();
+    $('#owndet').open = true;
+    estimate();
   };
-  const live = {
-    nconfs: ['#nconfsv', (v) => v],
-    optparam: ['#optv', (v) => (+v).toFixed(2)],
-    effort: ['#effv', (v) => v],
-    wcolour: ['#wcv', (v) => (+v).toFixed(1)],
-    w3d: ['#w3v', (v) => (+v).toFixed(1)],
-    wprop: ['#wpv', (v) => (+v).toFixed(1)],
-  };
-  Object.entries(live).forEach(([id, [out, fmt]]) => {
-    const el = document.getElementById(id);
-    el.oninput = () => {
-      $(out).textContent = fmt(el.value);
-      if (RESULTS.length && !['nconfs', 'optparam', 'effort'].includes(id)) rescore();
-    };
-    $(out).textContent = fmt(el.value);
-  });
-  ['combine', 'profmode'].forEach((id) => {
-    document.getElementById(id).onchange = () => { if (RESULTS.length) rescore(); };
-  });
+  $('#libtext').addEventListener('input', estimate);
+  $('#clearown').onclick = () => { $('#libtext').value = ''; estimate(); };
   $('#run').onclick = run;
-  $('#rgRun').onclick = rgroups;
   $('#dlsdf').onclick = exportSDF;
   $('#dlcsv').onclick = exportCSV;
+  $('#rgRun').onclick = rgroups;
+
+  $('#presets').onclick = (e) => {
+    if (e.target.matches('.chip')) applyPreset(e.target.textContent);
+  };
+  $('#hitgrid').onclick = (e) => {
+    const card = e.target.closest('.hit');
+    if (card) select(+card.dataset.idx);
+  };
+  $('#showmore').onclick = () => { cardLimit += 24; renderHits(); };
   $('#hits').tBodies[0].onclick = (e) => {
     const tr = e.target.closest('tr');
     if (tr) select(+tr.dataset.idx);
   };
-  document.querySelectorAll('#hits thead th').forEach((th) => {
+  $$('#hits thead th').forEach((th) => {
     th.onclick = () => {
       const k = th.dataset.k;
       sortDir = (sortKey === k) ? -sortDir : (k === 'name' ? 1 : -1);
       sortKey = k;
-      render();
+      renderHits();
     };
   });
-  $('#viewtabs').onclick = (e) => {
-    const b = e.target.closest('.chip');
-    if (!b) return;
-    document.querySelectorAll('#viewtabs .chip').forEach((x) => x.classList.toggle('on', x === b));
-    const rg = b.dataset.v === 'rg';
-    $('#panelRG').hidden = !rg;
-    $('#panelHits').hidden = rg;
-    if (rg && !RG && RESULTS.length) rgroups();
+  $('#toggleview').onclick = () => {
+    tableView = !tableView;
+    $('#hitgrid').hidden = tableView;
+    $('#hittable').hidden = !tableView;
+    $('#toggleview').textContent = tableView ? 'card view' : 'table view';
+    renderHits();
   };
+  $$('.tab').forEach((t) => {
+    t.onclick = () => {
+      $$('.tab').forEach((x) => x.classList.toggle('on', x === t));
+      $('#panelHits').hidden = t.dataset.v !== 'hits';
+      $('#panelTrade').hidden = t.dataset.v !== 'trade';
+      $('#panelRG').hidden = t.dataset.v !== 'rg';
+      if (t.dataset.v === 'trade') drawScatter();
+      if (t.dataset.v === 'rg' && !RG && RESULTS.length) rgroups();
+    };
+  });
+  $('#rgOut').onclick = (e) => {
+    const c = e.target.closest('.rgcard');
+    if (!c) return;
+    $$('.rgcard').forEach((x) => x.classList.remove('sel'));
+    c.classList.add('sel');
+    select(+c.dataset.idx);
+  };
+  const sc = $('#scatter');
+  sc.onclick = (e) => { const p = scatterHit(e); if (p) select(p.r.idx); };
+  sc.onmousemove = (e) => {
+    const p = scatterHit(e);
+    if (p !== hoverPoint) { hoverPoint = p; drawScatter(); }
+    sc.style.cursor = p ? 'pointer' : 'default';
+  };
+  sc.onmouseleave = () => { if (hoverPoint) { hoverPoint = null; drawScatter(); } };
+
   $('#tgQuery').onclick = (e) => {
     show.query = !show.query; e.target.classList.toggle('on', show.query);
     styleQuery(); viewer.render();
@@ -775,7 +1162,39 @@ function wire() {
     show.spin = !show.spin; e.target.classList.toggle('on', show.spin);
     viewer.spin(show.spin ? 'y' : false);
   };
-  $('#tgReset').onclick = () => { viewer.zoomTo(); viewer.render(); };
+  $('#tgReset').onclick = () => frameView();
+}
+
+async function boot() {
+  viewer = $3Dmol.createViewer($('#viewer'), { backgroundColor: '#0a0d12' });
+  RDKit = await initRDKitModule({ locateFile: () => 'vendor/RDKit_minimal.wasm' });
+
+  const probe = RDKit.get_mol('CC(=O)Nc1ccc(O)cc1');
+  const props = Chem.mapDescriptors(JSON.parse(probe.get_descriptors()));
+  probe.delete();
+  PROP_KEYS = Object.keys(Chem.DEFAULT_PROFILE).filter((k) => k in props);
+
+  $('#presets').innerHTML = Object.keys(Chem.PRESETS)
+    .map((k) => `<button class="chip">${k}</button>`).join('');
+  buildSettings();
+  bindCurves();
+  applyPreset('oral');
+
+  try {
+    LIBRARIES = await (await fetch('data/libraries.json')).json();
+  } catch (err) { LIBRARIES = []; }
+  libraryId = LIBRARIES.length ? LIBRARIES[0].id : null;
+  renderLibraries();
+
+  wire();
+  window.addEventListener('resize', () => {
+    viewer.resize();
+    if (RESULTS.length) drawScatter();
+  });
+  refreshQueryCard();
+  estimate();
+  $('#boot').remove();
+  spawnPool();
 }
 
 boot().catch((err) => {

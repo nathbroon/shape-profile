@@ -2,215 +2,361 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Shape &amp; Profile — 3D alignment with property-profile ranking</title>
+<title>Shape &amp; Profile — 3D similarity and property profile screening</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="description" content="Overlay a compound library on a query in 3D and rank the hits on shape, pharmacophore and an editable property profile. Runs entirely in the browser.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>⬣</text></svg>">
 <style>
   :root{
-    --bg:#0f1115; --panel:#161a21; --panel2:#1c222b; --line:#28303b;
-    --ink:#e6eaf0; --dim:#8a97a8; --accent:#4cc9c0; --accent2:#f0a35e;
-    --good:#6fcf7f; --bad:#e2695f; --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    --bg:#0e1116; --rail:#141921; --card:#192029; --card2:#1f2731; --line:#2b3542;
+    --line2:#3a4656; --ink:#e8edf4; --ink2:#aebacb; --dim:#7d8b9e;
+    --accent:#45c8bf; --accent-dk:#0d3b39; --warm:#f2a35c; --good:#6fcf88;
+    --bad:#e2695f; --violet:#9b8cf0;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,sans-serif;
+    --r:10px; --shadow:0 2px 10px #0006;
   }
   *{box-sizing:border-box}
-  html,body{margin:0}
-  body{background:var(--bg);color:var(--ink);
-       font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
-       -webkit-text-size-adjust:100%}
-  header{padding:10px 16px;border-bottom:1px solid var(--line);display:flex;
-         align-items:baseline;gap:12px;flex-wrap:wrap;background:var(--panel)}
-  header h1{font-size:16px;margin:0;font-weight:600}
-  header .sub{color:var(--dim);font-size:12px}
-  .wrap{display:grid;grid-template-columns:392px 1fr;height:calc(100vh - 45px)}
-  .side{border-right:1px solid var(--line);overflow-y:auto;padding:14px;background:var(--panel)}
-  .main{display:grid;grid-template-rows:minmax(240px,40%) 1fr;overflow:hidden}
-  .viewerwrap{position:relative;border-bottom:1px solid var(--line);background:#0b0d11}
+  html,body{margin:0;height:100%}
+  body{background:var(--bg);color:var(--ink);font:14px/1.5 var(--sans);overflow:hidden}
+  button,input,select,textarea{font:inherit;color:inherit}
+  ::-webkit-scrollbar{width:10px;height:10px}
+  ::-webkit-scrollbar-thumb{background:#2c3643;border-radius:6px}
+  ::-webkit-scrollbar-track{background:transparent}
+
+  /* ---------------------------------------------------------- chrome */
+  header{height:52px;display:flex;align-items:center;gap:14px;padding:0 16px;
+         border-bottom:1px solid var(--line);background:var(--rail)}
+  .brand{display:flex;align-items:baseline;gap:9px;font-weight:650;letter-spacing:.1px}
+  .brand .mark{color:var(--accent);font-size:17px}
+  .brand .tag{font-weight:400;font-size:12.5px;color:var(--dim)}
+  header .spacer{flex:1}
+  .headstat{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--dim)}
+  .pill{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;
+        background:var(--card);border:1px solid var(--line);font-size:12px;color:var(--ink2)}
+  .pill b{color:var(--ink);font-weight:600}
+
+  .layout{display:grid;grid-template-columns:366px 1fr;height:calc(100% - 52px)}
+  .rail{background:var(--rail);border-right:1px solid var(--line);display:flex;
+        flex-direction:column;min-height:0}
+  .railscroll{overflow-y:auto;padding:14px 14px 4px;flex:1;min-height:0}
+  .work{display:grid;grid-template-rows:minmax(220px,38%) 1fr;min-height:0}
+
+  /* ----------------------------------------------------------- steps */
+  .step{margin-bottom:18px}
+  .step h2{display:flex;align-items:center;gap:9px;margin:0 0 9px;font-size:12px;
+           text-transform:uppercase;letter-spacing:.1em;color:var(--ink2);font-weight:650}
+  .step h2 i{width:19px;height:19px;border-radius:50%;background:var(--accent-dk);
+             color:var(--accent);font-style:normal;font-size:11px;font-weight:700;
+             display:grid;place-items:center;flex:none}
+  .hint{font-size:11.5px;color:var(--dim);margin:6px 0 0}
+
+  textarea,input[type=text],input[type=number],select{width:100%;background:var(--card);
+    border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+  textarea{font-family:var(--mono);font-size:12px;resize:vertical;min-height:54px;line-height:1.45}
+  textarea:focus,input:focus,select:focus{outline:none;border-color:var(--accent)}
+
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
+  .chip{padding:4px 9px;border-radius:999px;background:var(--card);border:1px solid var(--line);
+        font-size:11.5px;color:var(--ink2);cursor:pointer;white-space:nowrap}
+  .chip:hover{border-color:var(--line2);color:var(--ink)}
+  .chip.on{background:var(--accent-dk);border-color:var(--accent);color:var(--accent)}
+
+  .qcard{margin-top:9px;background:var(--card);border:1px solid var(--line);border-radius:var(--r);
+         padding:8px;display:flex;gap:10px;align-items:center;min-height:92px}
+  .qcard svg{width:148px;height:92px;flex:none}
+  .qcard .qmeta{font-size:11.5px;color:var(--dim);line-height:1.5;min-width:0}
+  .qcard .qmeta b{color:var(--ink);font-weight:600}
+  .feat{display:inline-flex;align-items:center;gap:4px;margin:2px 6px 0 0;font-size:11px}
+  .dot{width:7px;height:7px;border-radius:50%;display:inline-block}
+
+  /* --------------------------------------------------------- library */
+  .liblist{display:flex;flex-direction:column;gap:6px}
+  .lib{display:flex;gap:9px;align-items:flex-start;padding:9px 10px;border-radius:9px;
+       background:var(--card);border:1px solid var(--line);cursor:pointer}
+  .lib:hover{border-color:var(--line2)}
+  .lib.on{border-color:var(--accent);background:#17262a}
+  .lib .n{font-weight:600;font-size:13px}
+  .lib .c{font-size:11px;color:var(--accent);font-family:var(--mono)}
+  .lib .d{font-size:11.5px;color:var(--dim);margin-top:2px;line-height:1.4}
+  details{margin-top:9px}
+  summary{cursor:pointer;font-size:12px;color:var(--ink2);list-style:none;
+          display:flex;align-items:center;gap:6px;padding:7px 10px;border-radius:8px;
+          background:var(--card);border:1px solid var(--line)}
+  summary::-webkit-details-marker{display:none}
+  summary::before{content:"▸";color:var(--dim);font-size:10px}
+  details[open] summary::before{content:"▾"}
+  details .body{padding:10px 2px 2px}
+
+  /* ---------------------------------------------------------- curves */
+  .curves{display:flex;flex-direction:column;gap:3px}
+  .curve{padding:5px 7px 3px;border-radius:9px;border:1px solid transparent}
+  .curve:hover{background:#161d26;border-color:var(--line)}
+  .curve.off{opacity:.45}
+  .crow{display:flex;align-items:center;gap:8px;font-size:11.5px}
+  .crow .nm{font-weight:600;letter-spacing:.02em;flex:1}
+  .crow .val{font-family:var(--mono);font-size:10.5px;color:var(--dim)}
+  .wsel{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+  .wsel button{border:0;background:transparent;color:var(--dim);font-size:10px;
+               padding:2px 5px;cursor:pointer;font-family:var(--mono)}
+  .wsel button.on{background:var(--accent-dk);color:var(--accent)}
+  .curve svg{display:block;width:100%;height:44px;touch-action:none;cursor:ew-resize}
+
+  /* ------------------------------------------------------------- run */
+  .runbar{padding:11px 14px;border-top:1px solid var(--line);background:var(--rail)}
+  .runbtn{width:100%;padding:11px;border:0;border-radius:9px;background:var(--accent);
+          color:#06221f;font-weight:700;font-size:14px;cursor:pointer;letter-spacing:.2px}
+  .runbtn:hover{filter:brightness(1.07)}
+  .runbtn:disabled{opacity:.55;cursor:not-allowed}
+  .runmeta{display:flex;justify-content:space-between;gap:8px;margin-top:7px;font-size:11.5px;
+           color:var(--dim)}
+  .track{height:3px;border-radius:2px;background:#273040;margin-top:8px;overflow:hidden}
+  .track>i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
+  .err{color:var(--bad);font-size:12px;margin-top:6px;white-space:pre-wrap}
+
+  /* ---------------------------------------------------------- viewer */
+  .viewerwrap{position:relative;border-bottom:1px solid var(--line);background:#0a0d12;
+              min-height:0}
   #viewer{position:absolute;inset:0}
-  .viewbar{position:absolute;top:8px;left:8px;z-index:5;display:flex;gap:6px;flex-wrap:wrap}
-  .viewinfo{position:absolute;bottom:8px;left:10px;right:10px;z-index:5;color:var(--dim);
-            font:12px/1.4 var(--mono);text-shadow:0 1px 3px #000}
-  .results{overflow:auto;padding:10px 14px}
-  fieldset{border:1px solid var(--line);border-radius:7px;margin:0 0 12px;padding:10px 11px}
-  legend{color:var(--accent);font-size:11px;text-transform:uppercase;letter-spacing:.09em;padding:0 5px}
-  label{display:block;font-size:12px;color:var(--dim);margin:7px 0 3px}
-  textarea,input,select,button{font-family:inherit;font-size:13px;color:var(--ink);
-    background:var(--panel2);border:1px solid var(--line);border-radius:5px;padding:6px 8px;width:100%}
-  textarea{font-family:var(--mono);font-size:12px;resize:vertical;min-height:58px}
-  input[type=range]{padding:0;background:none;border:0}
-  button{cursor:pointer;background:var(--panel2)}
-  button:hover{border-color:var(--accent)}
-  button.primary{background:var(--accent);color:#07211f;border-color:var(--accent);font-weight:650}
-  button.primary:disabled{opacity:.5;cursor:not-allowed}
-  .row{display:flex;gap:8px;align-items:center}
-  .row>*{flex:1}
-  .chip{font:12px var(--mono);padding:4px 8px;background:#11151bcc;border:1px solid var(--line);
-        border-radius:5px;cursor:pointer;width:auto;flex:none}
-  .chip.on{border-color:var(--accent);color:var(--accent)}
-  a.chip{display:inline-block;text-decoration:none;color:var(--ink);background:var(--panel2)}
-  a.chip:hover{border-color:var(--accent);color:var(--accent)}
+  .vtools{position:absolute;top:10px;left:10px;display:flex;gap:6px;flex-wrap:wrap;z-index:4}
+  .vlegend{position:absolute;top:10px;right:12px;z-index:4;display:flex;gap:12px;
+           font-size:11.5px;color:var(--dim);background:#0a0d12cc;padding:5px 10px;
+           border-radius:999px;border:1px solid var(--line)}
+  .vcard{position:absolute;left:10px;right:10px;bottom:10px;z-index:4;display:flex;gap:12px;
+         align-items:center;background:#0d1219e6;border:1px solid var(--line);
+         border-radius:var(--r);padding:8px 12px;backdrop-filter:blur(6px)}
+  .vcard .nm{font-weight:650;font-size:13px;white-space:nowrap;overflow:hidden;
+             text-overflow:ellipsis;max-width:220px}
+  .metrics{display:flex;gap:14px;flex-wrap:wrap;flex:1}
+  .metric{min-width:76px}
+  .metric .k{font-size:10px;text-transform:uppercase;letter-spacing:.07em;color:var(--dim)}
+  .metric .v{font-family:var(--mono);font-size:12.5px}
+  .mbar{height:4px;border-radius:2px;background:#273040;margin-top:3px;overflow:hidden}
+  .mbar>i{display:block;height:100%;background:var(--accent)}
+  .empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--dim);
+         font-size:13px;text-align:center;padding:24px;z-index:3}
+  .empty[hidden]{display:none}
+
+  /* --------------------------------------------------------- results */
+  .results{display:flex;flex-direction:column;min-height:0}
+  .tabs{display:flex;align-items:center;gap:4px;padding:9px 14px 0;border-bottom:1px solid var(--line)}
+  .tab{padding:7px 13px;border:0;background:transparent;color:var(--dim);font-size:13px;
+       cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px}
+  .tab:hover{color:var(--ink2)}
+  .tab.on{color:var(--accent);border-bottom-color:var(--accent);font-weight:600}
+  .tabs .right{margin-left:auto;display:flex;gap:6px;padding-bottom:6px}
+  .panel{overflow:auto;padding:12px 14px 20px;flex:1;min-height:0}
+  .panel[hidden]{display:none}
+  .explain{font-size:12px;color:var(--dim);margin:0 0 10px}
+
+  .hitgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(216px,1fr));gap:10px}
+  .hit{background:var(--card);border:1px solid var(--line);border-radius:var(--r);
+       padding:9px;cursor:pointer;position:relative}
+  .hit:hover{border-color:var(--line2);background:var(--card2)}
+  .hit.sel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+  .hit .top{display:flex;justify-content:space-between;align-items:baseline;gap:6px}
+  .hit .rk{font-family:var(--mono);font-size:11px;color:var(--dim)}
+  .hit .sc{font-family:var(--mono);font-size:15px;font-weight:650;color:var(--accent)}
+  .hit .nm{font-size:12px;color:var(--ink2);white-space:nowrap;overflow:hidden;
+           text-overflow:ellipsis;margin-top:1px}
+  .hit svg{width:100%;height:104px;display:block;margin:4px 0}
+  .hit .bars{display:flex;flex-direction:column;gap:3px;margin-top:4px}
+  .brow{display:flex;align-items:center;gap:6px;font-size:10px;color:var(--dim)}
+  .brow .lab{width:40px;text-transform:uppercase;letter-spacing:.05em}
+  .brow .bar{flex:1;height:4px;border-radius:2px;background:#273040;overflow:hidden}
+  .brow .bar>i{display:block;height:100%}
+  .brow .n{font-family:var(--mono);width:30px;text-align:right;color:var(--ink2)}
+  .badge{background:var(--warm);color:#2a1705;font-size:9px;font-weight:700;
+         padding:1px 5px;border-radius:999px;letter-spacing:.04em;margin-left:4px}
+  .more{margin:12px auto 0;display:block}
+
   table{border-collapse:collapse;width:100%;font-size:12.5px}
-  th,td{text-align:right;padding:5px 7px;border-bottom:1px solid var(--line);white-space:nowrap}
-  th{position:sticky;top:0;background:var(--bg);color:var(--dim);font-weight:600;
-     font-size:11px;text-transform:uppercase;letter-spacing:.05em;cursor:pointer}
+  th,td{text-align:right;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+  th{position:sticky;top:0;background:var(--bg);color:var(--dim);font-size:10.5px;
+     text-transform:uppercase;letter-spacing:.06em;cursor:pointer;z-index:2}
+  th:hover{color:var(--ink2)}
   td.l,th.l{text-align:left}
   tbody tr{cursor:pointer}
-  tbody tr:hover{background:#1b222c}
-  tbody tr.sel{background:#1f2c33;box-shadow:inset 3px 0 0 var(--accent)}
+  tbody tr:hover{background:var(--card)}
+  tbody tr.sel{background:#17262a;box-shadow:inset 2px 0 0 var(--accent)}
   td.num{font-family:var(--mono)}
-  .front{color:var(--accent2)}
-  .bar{height:5px;border-radius:3px;background:#2a3340;overflow:hidden;min-width:46px}
-  .bar>i{display:block;height:100%;background:var(--accent)}
-  .prof{width:100%;font-size:12px;table-layout:fixed}
-  .prof th,.prof td{padding:2px;border:0}
-  .prof th{position:static;background:none;text-transform:none;letter-spacing:0;cursor:default}
-  .prof input{padding:3px;font-family:var(--mono);font-size:11px;text-align:right;width:100%;min-width:0}
-  .prof td.l{font-size:11.5px;font-family:var(--mono);color:var(--ink)}
-  .prof col.lab{width:64px} .prof col.w{width:34px}
-  progress{width:100%;height:7px}
-  .muted{color:var(--dim);font-size:12px}
-  .err{color:var(--bad);font-size:12px;white-space:pre-wrap}
-  #scatter{background:var(--panel);border:1px solid var(--line);border-radius:7px;max-width:100%}
-  .split{display:grid;grid-template-columns:1fr 330px;gap:14px;align-items:start}
-  .tabs{display:flex;gap:6px;margin-bottom:8px}
-  .dlist div{display:flex;align-items:center;gap:7px;margin:3px 0;font-size:12px}
-  .dlist span.n{width:122px;color:var(--dim)}
-  .dlist span.v{width:58px;text-align:right;font-family:var(--mono)}
-  .rgwrap{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 18px}
-  .rgcard{width:152px;border:1px solid var(--line);border-radius:7px;padding:6px;
-          background:var(--panel);cursor:pointer}
-  .rgcard:hover{border-color:var(--accent)}
-  .rgcard.sel{border-color:var(--accent2)}
-  .rgcard svg{width:100%;height:auto;display:block;background:transparent}
-  .rgstat{font:11px var(--mono);color:var(--dim);display:flex;justify-content:space-between}
-  .rgh{height:96px;display:flex;flex-direction:column;align-items:center;justify-content:center;
-       font:16px var(--mono);color:var(--dim)}
-  .rgh span{font-size:10px;letter-spacing:.04em}
-  .rgpos{font-size:12px;color:var(--accent);letter-spacing:.08em;text-transform:uppercase;
-         border-top:1px solid var(--line);padding-top:8px;margin-top:4px}
-  .corecard{display:flex;gap:14px;align-items:center;background:var(--panel);
-            border:1px solid var(--line);border-radius:8px;padding:10px;margin-bottom:12px;
-            flex-wrap:wrap}
-  .warn{color:var(--accent2);font-size:12px;margin-top:4px}
-  #boot{position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;
-        justify-content:center;flex-direction:column;gap:10px;z-index:50;color:var(--dim)}
-  @media (max-width:980px){
-    .wrap{grid-template-columns:1fr;height:auto}
-    .main{height:auto}.viewerwrap{height:320px}.split{grid-template-columns:1fr}
-    .side{border-right:0;border-bottom:1px solid var(--line)}
+
+  .tradewrap{display:grid;grid-template-columns:1fr 280px;gap:16px;align-items:start}
+  #scatter{display:block;width:100%;height:420px;background:var(--card);
+           border:1px solid var(--line);border-radius:var(--r)}
+  .sidecard{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:11px}
+  .sidecard h3{margin:0 0 8px;font-size:11px;text-transform:uppercase;letter-spacing:.08em;
+               color:var(--dim);font-weight:650}
+  .dlist div{display:flex;align-items:center;gap:8px;margin:4px 0;font-size:11.5px}
+  .dlist .n{width:104px;color:var(--dim)}
+  .dlist .v{width:52px;text-align:right;font-family:var(--mono);font-size:11px}
+  .dlist .bar{flex:1;height:5px;border-radius:3px;background:#273040;overflow:hidden}
+  .dlist .bar>i{display:block;height:100%}
+
+  .rgtools{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px}
+  .rgtools label{font-size:11px;color:var(--dim);display:block;margin-bottom:3px}
+  .corecard{display:flex;gap:16px;align-items:center;background:var(--card);
+            border:1px solid var(--line);border-radius:var(--r);padding:12px;
+            margin-bottom:14px;flex-wrap:wrap}
+  .corecard svg{width:260px;height:190px;flex:none}
+  .smarts{font-family:var(--mono);font-size:10.5px;color:var(--dim);word-break:break-all;
+          margin-top:5px;max-height:34px;overflow:hidden}
+  .warn{color:var(--warm);font-size:12px;margin-top:5px}
+  .rgpos{font-size:11px;color:var(--accent);letter-spacing:.09em;text-transform:uppercase;
+         margin:14px 0 7px;display:flex;align-items:center;gap:8px}
+  .rgpos:after{content:"";flex:1;height:1px;background:var(--line)}
+  .rgwrap{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:9px}
+  .rgcard{background:var(--card);border:1px solid var(--line);border-radius:9px;padding:8px;
+          cursor:pointer}
+  .rgcard:hover{border-color:var(--line2)}
+  .rgcard.sel{border-color:var(--warm)}
+  .rgcard svg{width:100%;height:84px;display:block}
+  .rgh{height:84px;display:grid;place-items:center;font:15px var(--mono);color:var(--dim);
+       text-align:center;line-height:1.3}
+  .rgh span{font-size:9.5px;letter-spacing:.05em}
+  .rgstat{display:flex;justify-content:space-between;font:10.5px var(--mono);color:var(--dim);
+          margin-top:4px}
+  .rgstat b{color:var(--ink);font-weight:600}
+
+  .ghost{padding:6px 11px;border-radius:7px;background:var(--card);border:1px solid var(--line);
+         color:var(--ink2);font-size:12px;cursor:pointer}
+  .ghost:hover{border-color:var(--accent);color:var(--accent)}
+
+  #boot{position:fixed;inset:0;background:var(--bg);display:grid;place-items:center;z-index:50}
+  #boot .inner{text-align:center;color:var(--dim);max-width:320px}
+  #boot .mark{font-size:34px;color:var(--accent);display:block;margin-bottom:10px}
+  .spin{width:22px;height:22px;border:2px solid var(--line2);border-top-color:var(--accent);
+        border-radius:50%;margin:14px auto 0;animation:sp 1s linear infinite}
+  @keyframes sp{to{transform:rotate(360deg)}}
+
+  @media (max-width:820px){
+    header{height:auto;padding:8px 12px;flex-wrap:wrap;gap:6px}
+    .brand .tag{display:none}
+    #headstat{display:none}
+  }
+  @media (max-width:1100px){
+    body{overflow:auto}
+    .layout{grid-template-columns:1fr;height:auto}
+    .rail{border-right:0;border-bottom:1px solid var(--line)}
+    .railscroll{overflow:visible;max-height:none}
+    .work{height:auto}
+    .viewerwrap{height:300px}
+    .tradewrap{grid-template-columns:1fr}
+    .panel{overflow:visible}
   }
 </style>
 </head>
 <body>
-<div id="boot"><div>Loading RDKit and the conformer generator…</div>
-  <div class="muted" id="bootmsg">first load pulls about 9 MB, then it is cached</div></div>
+
+<div id="boot"><div class="inner">
+  <span class="mark">⬣</span>
+  <div style="color:var(--ink);font-weight:600;margin-bottom:4px">Shape &amp; Profile</div>
+  <div id="bootmsg">Loading the chemistry toolkit — about 12 MB the first time, cached after that.</div>
+  <div class="spin"></div>
+</div></div>
 
 <header>
-  <h1>Shape &amp; Profile</h1>
-  <span class="sub">3D shape + pharmacophore overlay ranked against an editable property
-    profile — all in the browser</span>
+  <div class="brand"><span class="mark">⬣</span> Shape &amp; Profile
+    <span class="tag">3D shape + pharmacophore overlay, ranked on your property profile</span></div>
+  <div class="spacer"></div>
+  <div class="headstat" id="headstat"></div>
 </header>
 
-<div class="wrap">
-  <div class="side">
-    <fieldset>
-      <legend>Query</legend>
-      <label>SMILES, or a 3D molblock to keep its coordinates</label>
-      <textarea id="query" spellcheck="false">CC(C)C(=O)COc1nc(N)nc2[nH]cnc12</textarea>
-      <div class="row" style="margin-top:6px;flex-wrap:wrap">
-        <button class="chip" data-q="CC(C)C(=O)COc1nc(N)nc2[nH]cnc12">purine fragment</button>
-        <button class="chip" data-q="CC(=O)Nc1ccc(O)cc1">paracetamol</button>
-        <button class="chip" data-q="Cn1cnc2c1c(=O)n(C)c(=O)n2C">caffeine</button>
-      </div>
-    </fieldset>
+<div class="layout">
+  <!-- ============================================================ rail -->
+  <aside class="rail">
+    <div class="railscroll">
 
-    <fieldset>
-      <legend>Library</legend>
-      <select id="library"></select>
-      <div class="muted" id="libdesc" style="margin-top:5px"></div>
-      <label>…or paste SMILES (one per line, optional name)</label>
-      <textarea id="libtext" spellcheck="false" placeholder="CCO ethanol&#10;c1ccccc1 benzene"></textarea>
-      <label>…or load a file (.smi, .txt, .csv)</label>
-      <input type="file" id="libfile" accept=".smi,.txt,.csv">
-    </fieldset>
+      <section class="step">
+        <h2><i>1</i> Query molecule</h2>
+        <textarea id="query" spellcheck="false" aria-label="Query SMILES or molblock"
+          >CC(C)C(=O)COc1nc(N)nc2[nH]cnc12</textarea>
+        <div class="chips">
+          <button class="chip" data-q="CC(C)C(=O)COc1nc(N)nc2[nH]cnc12">purine fragment</button>
+          <button class="chip" data-q="CC(=O)Nc1ccc(O)cc1">paracetamol</button>
+          <button class="chip" data-q="Cn1cnc2c1c(=O)n(C)c(=O)n2C">caffeine</button>
+          <button class="chip" data-q="O=S(=O)(Nc1cccs1)c1ccc(Oc2ccccc2-c2ccccc2)c(C#N)c1">sulfonamide</button>
+        </div>
+        <div class="qcard"><div id="qsvg"></div><div class="qmeta" id="qmeta">Paste SMILES, or a
+          3D molblock to use an experimental pose.</div></div>
+      </section>
 
-    <fieldset>
-      <legend>Alignment</legend>
-      <label>Conformers per molecule: <b id="nconfsv">3</b></label>
-      <input type="range" id="nconfs" min="1" max="20" value="3">
-      <label>Optimiser shape/colour balance: <b id="optv">0.60</b>
-        <span class="muted">(1 = shape only)</span></label>
-      <input type="range" id="optparam" min="0" max="1" step="0.05" value="0.6">
-      <label>Search effort per conformer: <b id="effv">220</b> steps</label>
-      <input type="range" id="effort" min="80" max="600" step="20" value="220">
-      <label style="margin-top:8px"><input type="checkbox" id="minimise" style="width:auto">
-        MMFF minimise conformers (slower)</label>
-    </fieldset>
+      <section class="step">
+        <h2><i>2</i> Library to search</h2>
+        <div class="liblist" id="liblist"></div>
+        <details id="owndet">
+          <summary>Use my own compounds</summary>
+          <div class="body">
+            <textarea id="libtext" spellcheck="false"
+              placeholder="CCO ethanol&#10;c1ccccc1 benzene"></textarea>
+            <div class="chips" style="margin-top:8px">
+              <label class="chip" for="libfile">load a file…</label>
+              <input type="file" id="libfile" accept=".smi,.txt,.csv" hidden>
+              <button class="chip" id="clearown">clear</button>
+            </div>
+            <p class="hint">Your own structures need 3D coordinates generating in the browser,
+              which costs roughly half a second each. Fine for tens, slow for hundreds.</p>
+          </div>
+        </details>
+      </section>
 
-    <fieldset>
-      <legend>Scoring weights</legend>
-      <label>Shape vs colour inside the 3D score: <b id="wcv">0.5</b></label>
-      <input type="range" id="wcolour" min="0" max="2" step="0.1" value="0.5">
-      <label>3D similarity weight: <b id="w3v">1.0</b></label>
-      <input type="range" id="w3d" min="0" max="3" step="0.1" value="1">
-      <label>Property profile weight: <b id="wpv">1.0</b></label>
-      <input type="range" id="wprop" min="0" max="3" step="0.1" value="1">
-      <label>Combine</label>
-      <select id="combine">
-        <option value="mean">weighted mean (trade-offs allowed)</option>
-        <option value="geometric">geometric mean (one failure sinks it)</option>
-      </select>
-    </fieldset>
+      <section class="step">
+        <h2><i>3</i> Property profile</h2>
+        <div class="chips" id="presets"></div>
+        <p class="hint">Drag the shoulders. Flat top = ideal, sloping down = tolerated, zero =
+          rejected. Bars behind the curve are where the library sits.</p>
+        <div class="curves" id="curves"></div>
+        <details id="advdet">
+          <summary>Scoring and search settings</summary>
+          <div class="body" id="advbody"></div>
+        </details>
+      </section>
+    </div>
 
-    <fieldset>
-      <legend>Property profile</legend>
-      <div class="tabs" id="presets"></div>
-      <label style="margin-top:0">Weight 0 switches a property off. Blank bound = no penalty
-        on that side.</label>
-      <table class="prof">
-        <colgroup><col class="lab"><col class="w"><col><col><col><col></colgroup>
-        <thead><tr><th class="l">prop</th><th>w</th><th>min</th><th>ideal&gt;</th>
-          <th>&lt;ideal</th><th>max</th></tr></thead>
-        <tbody id="profbody"></tbody>
-      </table>
-      <label>Aggregate</label>
-      <select id="profmode">
-        <option value="mean">weighted mean</option>
-        <option value="geometric">weighted geometric mean</option>
-      </select>
-    </fieldset>
+    <div class="runbar">
+      <button class="runbtn" id="run">Align &amp; rank</button>
+      <div class="track"><i id="trackfill"></i></div>
+      <div class="runmeta"><span id="status">Ready</span><span id="estimate"></span></div>
+      <div class="err" id="error"></div>
+    </div>
+  </aside>
 
-    <button class="primary" id="run">Align &amp; rank</button>
-    <div style="margin-top:8px"><progress id="prog" value="0" max="1" hidden></progress>
-      <div class="muted" id="status"></div><div class="err" id="error"></div></div>
-  </div>
-
-  <div class="main">
+  <!-- ============================================================ work -->
+  <section class="work">
     <div class="viewerwrap">
       <div id="viewer"></div>
-      <div class="viewbar">
+      <div class="empty" id="viewempty">The overlay appears here once you run a search.</div>
+      <div class="vtools">
         <button class="chip on" id="tgQuery">query</button>
-        <button class="chip" id="tgSurf">query surface</button>
+        <button class="chip" id="tgSurf">surface</button>
         <button class="chip" id="tgHs">hydrogens</button>
         <button class="chip" id="tgSpin">spin</button>
         <button class="chip" id="tgReset">recentre</button>
       </div>
-      <div class="viewinfo" id="viewinfo">No pose loaded.</div>
+      <div class="vlegend">
+        <span><span class="dot" style="background:#9aa6b4"></span> query</span>
+        <span><span class="dot" style="background:var(--accent)"></span> hit</span>
+      </div>
+      <div class="vcard" id="vcard" hidden></div>
     </div>
 
     <div class="results">
-      <div class="tabs" id="viewtabs">
-        <button class="chip on" data-v="hits">ranked hits</button>
-        <button class="chip" data-v="rg">R-groups</button>
-      </div>
+      <nav class="tabs">
+        <button class="tab on" data-v="hits">Hits</button>
+        <button class="tab" data-v="trade">Trade-off</button>
+        <button class="tab" data-v="rg">R-groups</button>
+        <div class="right">
+          <button class="ghost" id="toggleview">table view</button>
+          <button class="ghost" id="dlsdf">SDF</button>
+          <button class="ghost" id="dlcsv">CSV</button>
+        </div>
+      </nav>
 
-      <div id="panelHits"><div class="split">
-        <div>
-          <div class="row" style="margin-bottom:8px;flex-wrap:wrap">
-            <div class="muted" id="hitcount"></div>
-            <div style="flex:none">
-              <button class="chip" id="dlsdf">aligned SDF</button>
-              <button class="chip" id="dlcsv">scores CSV</button></div>
-          </div>
+      <div class="panel" id="panelHits">
+        <p class="explain" id="hitsexplain">Run a search to see the hits. Each card shows the
+          aligned compound, how well it matches in 3D, and how it scores against your profile.</p>
+        <div class="hitgrid" id="hitgrid"></div>
+        <div id="hittable" hidden>
           <table id="hits">
             <thead><tr>
               <th class="l" data-k="rank">#</th><th class="l" data-k="name">name</th>
@@ -218,31 +364,41 @@
               <th data-k="score_3d">3D</th><th data-k="property_score">profile</th>
               <th data-k="score">combined</th><th data-k="mw">MW</th>
               <th data-k="clogp">cLogP</th><th data-k="tpsa">TPSA</th>
-            </tr></thead>
-            <tbody></tbody>
+            </tr></thead><tbody></tbody>
           </table>
         </div>
-        <div>
-          <canvas id="scatter" width="330" height="300"></canvas>
-          <div class="muted" style="margin:4px 0 10px">3D similarity (x) vs property
-            desirability (y). Orange = Pareto front. Click a point to load its pose.</div>
-          <div id="detail"></div>
-        </div>
-      </div></div>
+        <button class="ghost more" id="showmore" hidden>show more</button>
+      </div>
 
-      <div id="panelRG" hidden>
-        <div class="row" style="margin-bottom:10px;align-items:flex-end;flex-wrap:wrap">
-          <div style="flex:0 0 110px"><label style="margin-top:0">top hits</label>
-            <input type="number" id="rgTop" value="25" min="2" max="200"></div>
-          <div><label style="margin-top:0">core SMARTS (blank = find the MCS)</label>
-            <input id="rgCore" spellcheck="false" placeholder="e.g. c1ccc2[nH]cnc2c1"></div>
-          <div style="flex:0 0 120px"><button id="rgRun">decompose</button></div>
+      <div class="panel" id="panelTrade" hidden>
+        <p class="explain">Every compound placed by 3D similarity (across) against property
+          desirability (up). Orange points are the Pareto front — nothing beats them on one axis
+          without losing on the other. Click a point to load its pose.</p>
+        <div class="tradewrap">
+          <canvas id="scatter"></canvas>
+          <div>
+            <div class="sidecard" id="detail">
+              <h3>Selected compound</h3>
+              <div class="explain" style="margin:0">Nothing selected yet.</div>
+            </div>
+          </div>
         </div>
-        <div id="rgOut"><div class="muted">Run an alignment first, then decompose the ranked
-          hits into a common core and its substituents.</div></div>
+      </div>
+
+      <div class="panel" id="panelRG" hidden>
+        <p class="explain">The top hits decomposed into a shared core and its substituents, with
+          every substituent scored by the compounds that carry it.</p>
+        <div class="rgtools">
+          <div style="width:90px"><label>top hits</label>
+            <input type="number" id="rgTop" value="25" min="2" max="200"></div>
+          <div style="flex:1;min-width:200px"><label>core SMARTS (blank = find the MCS)</label>
+            <input type="text" id="rgCore" spellcheck="false" placeholder="e.g. c1ccc2[nH]cnc2c1"></div>
+          <button class="ghost" id="rgRun">decompose</button>
+        </div>
+        <div id="rgOut"></div>
       </div>
     </div>
-  </div>
+  </section>
 </div>
 
 <script src="vendor/3Dmol-min.js"></script>

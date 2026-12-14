@@ -30,18 +30,21 @@ def main():
         page.goto(URL, wait_until="domcontentloaded")
         page.wait_for_selector("#boot", state="detached", timeout=120000)
         page.fill("#query", QUERY)
-        page.select_option("#library", "chembl_series_400")
+        page.eval_on_selector_all(".lib", "e=>e.find(x=>x.dataset.id==='chembl_series_400').click()")
         page.click("#run")
         for _ in range(240):
             page.wait_for_timeout(1000)
-            if "done" in (page.inner_text("#status") or ""):
+            if "aligned in" in (page.inner_text("#status") or ""):
                 break
         print("status:", page.inner_text("#status"))
-        print("hits:", page.inner_text("#hitcount"))
+        print("hits:", page.inner_text("#headstat").replace("\n"," "))
         print("mcs:", page.evaluate(MCS_JS))
         page.screenshot(path="/tmp/web_hits.png")
+        page.eval_on_selector_all(".tab", "e=>e.find(x=>x.dataset.v==='trade').click()")
+        page.wait_for_timeout(1200)
+        page.screenshot(path="/tmp/web_trade.png")
 
-        page.eval_on_selector_all("#viewtabs .chip", "e=>e.find(x=>x.dataset.v=='rg').click()")
+        page.eval_on_selector_all(".tab", "e=>e.find(x=>x.dataset.v==='rg').click()")
         page.wait_for_timeout(12000)
         print("rg:", (page.inner_text("#rgOut") or "")[:220].replace("\n", " | "))
         print("cards:", page.eval_on_selector_all(".rgcard", "e=>e.length"))
@@ -50,7 +53,7 @@ def main():
         # phone layout
         page.set_viewport_size({"width": 390, "height": 844})
         page.wait_for_timeout(1200)
-        page.eval_on_selector_all("#viewtabs .chip", "e=>e.find(x=>x.dataset.v=='hits').click()")
+        page.eval_on_selector_all(".tab", "e=>e.find(x=>x.dataset.v==='hits').click()")
         page.wait_for_timeout(600)
         page.screenshot(path="/tmp/web_phone.png")
         print("errors:", errs[:5])

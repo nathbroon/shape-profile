@@ -5,12 +5,21 @@
 const BASE = self.location.href;
 const url = (p) => new URL(p, BASE).href;
 
+/* OpenChemLib is 3.5 MB and only needed to build 3D coordinates for
+   structures the user pastes — the bundled libraries carry their own. Loading
+   it on demand keeps boot fast and memory low, which matters on a phone. */
 importScripts(
-  url('../vendor/openchemlib-full.js'),
   url('../vendor/RDKit_minimal.js'),
   url('shape.js'),
   url('chem.js'),
 );
+
+let oclReady = false;
+function ensureOCL() {
+  if (oclReady) return;
+  importScripts(url('../vendor/openchemlib-full.js'));
+  oclReady = true;
+}
 
 const TIMING = { conf: 0, rdkit: 0, align: 0, pose: 0 };
 const now = () => (self.performance ? performance.now() : Date.now());
@@ -31,6 +40,7 @@ const booted = boot();
 
 /** 3D conformers for a SMILES, as molblocks. */
 function conformerMolblocks(smiles, nConfs, seed, minimise) {
+  ensureOCL();
   const mol = OCL.Molecule.fromSmiles(smiles);
   const generator = new OCL.ConformerGenerator(seed);
   // the default strategy spends several times longer for no real gain here

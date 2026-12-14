@@ -100,7 +100,8 @@
   .wsel button{border:0;background:transparent;color:var(--dim);font-size:10px;
                padding:2px 5px;cursor:pointer;font-family:var(--mono)}
   .wsel button.on{background:var(--accent-dk);color:var(--accent)}
-  .curve svg{display:block;width:100%;height:44px;touch-action:none;cursor:ew-resize}
+  .curve svg{display:block;width:100%;height:44px;cursor:ew-resize;
+             touch-action:pan-y}  /* vertical scrolling still works over a curve */
 
   /* ------------------------------------------------------------- run */
   .runbar{padding:11px 14px;border-top:1px solid var(--line);background:var(--rail)}
@@ -124,7 +125,8 @@
            border-radius:999px;border:1px solid var(--line)}
   .vcard{position:absolute;left:10px;right:10px;bottom:10px;z-index:4;display:flex;gap:12px;
          align-items:center;background:#0d1219e6;border:1px solid var(--line);
-         border-radius:var(--r);padding:8px 12px;backdrop-filter:blur(6px)}
+         border-radius:var(--r);padding:8px 12px;
+         -webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
   .vcard .nm{font-weight:650;font-size:13px;white-space:nowrap;overflow:hidden;
              text-overflow:ellipsis;max-width:220px}
   .metrics{display:flex;gap:14px;flex-wrap:wrap;flex:1}
@@ -141,7 +143,8 @@
   .results{display:flex;flex-direction:column;min-height:0}
   .tabs{display:flex;align-items:center;gap:4px;padding:9px 14px 0;border-bottom:1px solid var(--line)}
   .tab{padding:7px 13px;border:0;background:transparent;color:var(--dim);font-size:13px;
-       cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px}
+       cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;
+       white-space:nowrap}
   .tab:hover{color:var(--ink2)}
   .tab.on{color:var(--accent);border-bottom-color:var(--accent);font-weight:600}
   .tabs .right{margin-left:auto;display:flex;gap:6px;padding-bottom:6px}
@@ -239,10 +242,52 @@
     .layout{grid-template-columns:1fr;height:auto}
     .rail{border-right:0;border-bottom:1px solid var(--line)}
     .railscroll{overflow:visible;max-height:none}
-    .work{height:auto}
-    .viewerwrap{height:300px}
+    .work{display:block;height:auto}
     .tradewrap{grid-template-columns:1fr}
     .panel{overflow:visible}
+
+    /* 16px stops iOS zooming the page when a field takes focus */
+    textarea,input[type=text],input[type=number],select{font-size:16px}
+    textarea{font-size:13px}
+
+    /* the overlay stays pinned while the hit list scrolls under it */
+    .viewerwrap{position:sticky;top:0;z-index:6;height:44vh;min-height:230px;
+                box-shadow:0 6px 16px #0008}
+    .vcard{padding:6px 9px;gap:9px;left:8px;right:8px;bottom:8px}
+    .vcard .nm{max-width:none;font-size:12px;flex:1}
+    .metrics{gap:10px;flex:none}
+    .metric{min-width:46px}
+    .metric .k{font-size:9px}
+    .metric .v{font-size:11.5px}
+    .vlegend{display:none}
+    .vtools{gap:5px;top:8px;left:8px}
+    .vtools .chip{font-size:11px;padding:4px 8px;min-height:30px}
+
+    .tabs{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;
+          scrollbar-width:none}
+    .tabs::-webkit-scrollbar{display:none}
+    .tabs .right{margin-left:6px;flex:none}
+    .ghost{padding:6px 9px;font-size:11.5px}
+
+    .tabs{position:sticky;top:0;background:var(--bg);z-index:5}
+    .hitgrid{grid-template-columns:repeat(2,1fr);gap:8px}
+    .hit{padding:7px}
+    .hit svg{height:84px}
+    .hit .sc{font-size:14px}
+    .brow .lab{width:34px}
+
+    /* bigger touch targets */
+    .chip,.ghost,summary{min-height:34px;display:inline-flex;align-items:center;
+                         touch-action:manipulation}
+    .tab{padding:10px 14px;touch-action:manipulation}
+    .curve svg{height:56px}
+    .wsel button{padding:5px 8px}
+
+    .runbar{position:sticky;bottom:0;z-index:7;
+            padding-bottom:calc(11px + env(safe-area-inset-bottom));
+            box-shadow:0 -6px 16px #0007}
+    #scatter{height:340px}
+    .corecard svg{width:100%;max-width:300px;height:auto}
   }
 </style>
 </head>

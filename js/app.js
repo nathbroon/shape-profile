@@ -89,10 +89,12 @@ const setting = (id) => +document.getElementById(id).value;
 const POOL = [];
 let poolReady = null;
 
+const IS_PHONE = window.matchMedia('(max-width: 1100px)').matches;
+
 function workerCount() {
   const n = navigator.hardwareConcurrency || 2;
-  const small = Math.min(window.innerWidth, window.innerHeight) < 820;
-  return Math.max(1, Math.min(small ? 2 : 4, n - 1 || 1));
+  // every worker holds its own RDKit instance; phones have far less headroom
+  return Math.max(1, Math.min(IS_PHONE ? 1 : 4, n - 1 || 1));
 }
 
 function spawnPool() {
@@ -250,10 +252,10 @@ function curveSvg(spec) {
     }
   }
 
+  const hr = IS_PHONE ? 6 : 4.2;
   const handle = (v, y, kind) => (v === null || v === undefined ? '' :
-    `<circle cx="${x(v).toFixed(1)}" cy="${y}" r="4.2" fill="var(--bg)"
-       stroke="${kind === 'ideal' ? 'var(--accent)' : 'var(--dim)'}" stroke-width="1.6"
-       data-f="${kind === 'ideal' ? '' : ''}"/>`);
+    `<circle cx="${x(v).toFixed(1)}" cy="${y}" r="${hr}" fill="var(--bg)"
+       stroke="${kind === 'ideal' ? 'var(--accent)' : 'var(--dim)'}" stroke-width="1.8"/>`);
 
   return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" data-key="${spec.key}">
     <line x1="${pad}" y1="${base}" x2="${W - pad}" y2="${base}" stroke="var(--line)"/>
@@ -559,6 +561,16 @@ function renderViewerCard(r) {
     <div class="v">${fmt(v)}</div>
     <div class="mbar"><i style="width:${(v * 100).toFixed(0)}%;background:${colour}"></i></div></div>`;
   $('#vcard').hidden = false;
+  if (IS_PHONE) {
+    // a phone has no room for the full breakdown; the hit cards carry it
+    $('#vcard').innerHTML = `<div class="nm">#${r.rank} ${r.name}</div>
+      <div class="metrics">
+        ${metric('shape', r.shape, 'var(--accent)')}
+        ${metric('profile', r.property_score, barColour(r.property_score))}
+        ${metric('total', r.score, 'var(--good)')}
+      </div>`;
+    return;
+  }
   $('#vcard').innerHTML = `<div class="nm">#${r.rank} ${r.name}</div>
     <div class="metrics">
       ${metric('shape', r.shape, 'var(--accent)')}
@@ -663,7 +675,9 @@ function drawScatter() {
     g.fillStyle = '#0d1219ee';
     g.strokeStyle = '#3a4656';
     g.lineWidth = 1;
-    g.beginPath(); g.roundRect(bx, by, w, 20, 6); g.fill(); g.stroke();
+    g.beginPath();
+    if (g.roundRect) g.roundRect(bx, by, w, 20, 6); else g.rect(bx, by, w, 20);
+    g.fill(); g.stroke();
     g.fillStyle = '#e8edf4';
     g.fillText(text, bx + 8, by + 14);
   }
@@ -831,7 +845,13 @@ async function run() {
     rescore();
     const secs = ((Date.now() - started) / 1000).toFixed(1);
     $('#status').textContent = `${done} aligned in ${secs}s${failed ? ` · ${failed} skipped` : ''}`;
-    if (RESULTS.length) select(RESULTS[0].idx);
+    if (RESULTS.length) {
+      select(RESULTS[0].idx);
+      if (IS_PHONE) {
+        document.querySelector('.viewerwrap').scrollIntoView({ behavior: 'smooth',
+          block: 'start' });
+      }
+    }
   } catch (err) {
     $('#error').textContent = err.message || String(err);
     $('#status').textContent = 'stopped';

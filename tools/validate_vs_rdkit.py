@@ -37,6 +37,7 @@ def molblock_with_coords(block: str, coords: list[float]) -> Chem.Mol:
 
 
 def rdkit_scores(query_block: str, pack: dict, opt_param: float, w_colour: float):
+    """Best pose per molecule over the same conformers the browser used."""
     ref = Chem.MolFromMolBlock(query_block, removeHs=False, sanitize=True)
     opts = rdShapeAlign.ShapeInputOptions()
     shape = rdShapeAlign.PrepareConformer(ref, -1, opts)
@@ -65,15 +66,15 @@ def browser_scores(query_block: str, library_id: str, opt_param: float, w_colour
             "--no-sandbox", "--use-gl=swiftshader", "--enable-unsafe-swiftshader"])
         page = browser.new_page(viewport={"width": 1400, "height": 900})
         page.goto(URL, wait_until="domcontentloaded")
-        page.wait_for_selector("#boot", state="detached", timeout=120000)
+        page.wait_for_selector("#boot", state="detached", timeout=180000)
         page.fill("#query", query_block)
-        page.select_option("#library", library_id)
+        page.eval_on_selector_all(".lib", f"e=>e.find(x=>x.dataset.id==='{library_id}').click()")
         page.eval_on_selector("#optparam", f"e => {{ e.value = {opt_param}; }}")
         page.eval_on_selector("#wcolour", f"e => {{ e.value = {w_colour}; }}")
         page.click("#run")
         for _ in range(300):
             page.wait_for_timeout(1000)
-            if "done" in (page.inner_text("#status") or ""):
+            if "aligned in" in (page.inner_text("#status") or ""):
                 break
             if page.inner_text("#error"):
                 raise SystemExit("browser error: " + page.inner_text("#error"))

@@ -4,8 +4,9 @@ Overlay a compound library on a query molecule in 3D — Gaussian shape plus
 pharmacophore ("colour") similarity — and rank the hits against an **editable
 property profile** rather than on shape alone.
 
-It runs entirely in your browser. No install, no server, no upload: the
-structures never leave the machine. Open the page and press *Align &amp; rank*.
+It runs entirely in your browser — built for desktop Chrome, usable on a
+phone. No install, no server, no upload: the structures never leave the
+machine. Open the page and press *Align &amp; rank*.
 
 **[Open the app →](https://nathbroon.github.io/shape-profile/)**
 
@@ -88,8 +89,8 @@ same conformers and correlates them:
 
 | library | shape (Spearman) | colour | combined 3D | top-10 overlap |
 | --- | --- | --- | --- | --- |
-| CDK2 fragments (47) | 0.967 | 0.909 | 0.982 | 10/10 |
-| NCI diverse (299) | 0.983 | 0.731 | 0.979 | 8/10 |
+| CDK2 fragments (47) | 0.978 | 0.950 | 0.977 | 10/10 |
+| NCI diverse (295) | 0.983 | 0.712 | 0.979 | 8/10 |
 
 Shape tracks RDKit closely. Colour is looser because the pharmacophore
 definitions are mine (they are in `js/chem.js`, readable and editable) rather
@@ -97,18 +98,27 @@ than the ones compiled into RDKit. The default weighting leans on shape.
 
 Two more honest caveats: a SMILES query gets its 3D coordinates from
 OpenChemLib while the bundled libraries carry ETKDG conformers, so a compound
-scored against itself lands around 0.95 rather than 1.00; and unspecified
-stereocentres are embedded as whatever the generator picks.
+scored against itself lands near 1.00 but not exactly on it (0.997 on the
+CDK2 set with six conformers, 0.955 with three); and unspecified stereocentres
+are embedded as whatever the generator picks.
 
 ## Speed
 
-Bundled libraries carry their conformers, so there is nothing to generate: 400
-compounds × 3 conformers take about 8 seconds on one core, and the work is
-spread across cores. Pasting your own SMILES means generating 3D coordinates in
+Bundled libraries carry six precomputed conformers each, so there is nothing to
+generate at run time: 400 compounds align in a few seconds, spread over up to
+eight Web Workers. Pasting your own SMILES means generating 3D coordinates in
 the browser, which costs roughly half a second per molecule — fine for tens of
 compounds, slow for hundreds. For big runs use the server version below.
 
-First load pulls about 12 MB of WASM and JavaScript, then it is cached.
+First load pulls about 8 MB of WASM and JavaScript; OpenChemLib (another
+3.5 MB) only loads if you paste structures that need coordinates. Everything
+is cached after the first visit.
+
+## Keyboard and drag-and-drop
+
+Arrow keys (or `j` / `k`) walk down the ranked hits, loading each pose as you
+go; `Enter` runs a search. Dropping a `.smi` or `.csv` file anywhere on the
+page loads it as the library.
 
 ## Bundled libraries
 
@@ -119,8 +129,10 @@ All three ship with RDKit itself:
   CHEMBL2321810), where shape saturates and the profile does the work
 * `nci_diverse_300` — a diverse NCI sample, where the two axes disagree
 
+Each ships with up to six ETKDG + MMFF conformers per molecule.
+
 To add your own: drop `name.smi` into `data/`, add an entry to
-`data/libraries.json`, and run `python tools/make_conformers.py 3` to bake its
+`data/libraries.json`, and run `python tools/make_conformers.py 6` to bake its
 conformers.
 
 ## The server version

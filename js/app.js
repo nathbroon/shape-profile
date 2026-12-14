@@ -32,8 +32,8 @@ const AXIS = {
 /* --------------------------------------------------------------- settings */
 
 const SETTINGS = [
-  { id: 'nconfs', label: 'Conformers per molecule', min: 1, max: 20, step: 1, value: 3,
-    help: 'More conformers, better poses, more time.' },
+  { id: 'nconfs', label: 'Conformers per molecule', min: 1, max: 20, step: 1, value: 5,
+    help: 'More conformers, better poses, more time. Bundled libraries carry six each.' },
   { id: 'optparam', label: 'Optimiser: shape vs colour', min: 0, max: 1, step: 0.05, value: 0.6,
     help: '1 fits on shape alone, 0 on pharmacophore features alone.', dp: 2 },
   { id: 'effort', label: 'Search effort per conformer', min: 80, max: 600, step: 20, value: 220 },
@@ -92,9 +92,11 @@ let poolReady = null;
 const IS_PHONE = window.matchMedia('(max-width: 1100px)').matches;
 
 function workerCount() {
-  const n = navigator.hardwareConcurrency || 2;
-  // every worker holds its own RDKit instance; phones have far less headroom
-  return Math.max(1, Math.min(IS_PHONE ? 1 : 4, n - 1 || 1));
+  const n = navigator.hardwareConcurrency || 4;
+  // every worker holds its own RDKit instance; a phone has no headroom for
+  // more than one, a desktop can keep most of its cores busy
+  if (IS_PHONE) return 1;
+  return Math.max(1, Math.min(8, n - 1));
 }
 
 function spawnPool() {
@@ -403,6 +405,8 @@ function renderLibraries() {
       <div style="flex:1;min-width:0">
         <div class="n">${l.name} <span class="c">${l.count}</span></div>
         <div class="d">${l.description}</div>
+        ${l.n_confs ? `<div class="d" style="color:var(--dim);opacity:.8">ships with
+          ${l.n_confs} conformers each (${l.mean_confs} on average after pruning)</div>` : ''}
       </div>
     </div>`).join('');
   $('#liblist').onclick = (e) => {
@@ -1092,6 +1096,40 @@ function applyPreset(name) {
 }
 
 function wire() {
+  // desktop: walk the ranked list with the arrow keys
+  window.addEventListener('keydown', (e) => {
+    if (!RESULTS.length || e.metaKey || e.ctrlKey || e.altKey) return;
+    const tag = (e.target.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+    const keys = { ArrowDown: 1, ArrowRight: 1, j: 1, ArrowUp: -1, ArrowLeft: -1, k: -1 };
+    const step = keys[e.key];
+    if (step) {
+      const at = RESULTS.findIndex((r) => r.idx === SEL);
+      const next = RESULTS[Math.max(0, Math.min(RESULTS.length - 1, (at < 0 ? 0 : at) + step))];
+      if (next) {
+        select(next.idx);
+        if (next.rank > cardLimit) { cardLimit = next.rank + 12; renderHits(); select(next.idx); }
+        const card = document.querySelector(`.hit[data-idx="${next.idx}"]`);
+        if (card) card.scrollIntoView({ block: 'nearest' });
+      }
+      e.preventDefault();
+    } else if (e.key === 'Enter' && !running) {
+      run();
+    }
+  });
+
+  // drop a SMILES file anywhere on the page
+  ['dragover', 'drop'].forEach((type) => window.addEventListener(type, async (e) => {
+    e.preventDefault();
+    if (type !== 'drop') return;
+    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (!file) return;
+    $('#libtext').value = await file.text();
+    $('#owndet').open = true;
+    estimate();
+    $('#status').textContent = `loaded ${file.name}`;
+  }));
+
   $$('[data-q]').forEach((b) => {
     b.onclick = () => { $('#query').value = b.dataset.q; refreshQueryCard(); };
   });

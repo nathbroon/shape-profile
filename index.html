@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Shape &amp; Profile — 3D alignment with property-profile ranking</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Overlay a compound library on a query in 3D and rank the hits on shape, pharmacophore and an editable property profile. Runs entirely in the browser.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>⬣</text></svg>">
+<style>
+  :root{
+    --bg:#0f1115; --panel:#161a21; --panel2:#1c222b; --line:#28303b;
+    --ink:#e6eaf0; --dim:#8a97a8; --accent:#4cc9c0; --accent2:#f0a35e;
+    --good:#6fcf7f; --bad:#e2695f; --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{background:var(--bg);color:var(--ink);
+       font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+       -webkit-text-size-adjust:100%}
+  header{padding:10px 16px;border-bottom:1px solid var(--line);display:flex;
+         align-items:baseline;gap:12px;flex-wrap:wrap;background:var(--panel)}
+  header h1{font-size:16px;margin:0;font-weight:600}
+  header .sub{color:var(--dim);font-size:12px}
+  .wrap{display:grid;grid-template-columns:392px 1fr;height:calc(100vh - 45px)}
+  .side{border-right:1px solid var(--line);overflow-y:auto;padding:14px;background:var(--panel)}
+  .main{display:grid;grid-template-rows:minmax(240px,40%) 1fr;overflow:hidden}
+  .viewerwrap{position:relative;border-bottom:1px solid var(--line);background:#0b0d11}
+  #viewer{position:absolute;inset:0}
+  .viewbar{position:absolute;top:8px;left:8px;z-index:5;display:flex;gap:6px;flex-wrap:wrap}
+  .viewinfo{position:absolute;bottom:8px;left:10px;right:10px;z-index:5;color:var(--dim);
+            font:12px/1.4 var(--mono);text-shadow:0 1px 3px #000}
+  .results{overflow:auto;padding:10px 14px}
+  fieldset{border:1px solid var(--line);border-radius:7px;margin:0 0 12px;padding:10px 11px}
+  legend{color:var(--accent);font-size:11px;text-transform:uppercase;letter-spacing:.09em;padding:0 5px}
+  label{display:block;font-size:12px;color:var(--dim);margin:7px 0 3px}
+  textarea,input,select,button{font-family:inherit;font-size:13px;color:var(--ink);
+    background:var(--panel2);border:1px solid var(--line);border-radius:5px;padding:6px 8px;width:100%}
+  textarea{font-family:var(--mono);font-size:12px;resize:vertical;min-height:58px}
+  input[type=range]{padding:0;background:none;border:0}
+  button{cursor:pointer;background:var(--panel2)}
+  button:hover{border-color:var(--accent)}
+  button.primary{background:var(--accent);color:#07211f;border-color:var(--accent);font-weight:650}
+  button.primary:disabled{opacity:.5;cursor:not-allowed}
+  .row{display:flex;gap:8px;align-items:center}
+  .row>*{flex:1}
+  .chip{font:12px var(--mono);padding:4px 8px;background:#11151bcc;border:1px solid var(--line);
+        border-radius:5px;cursor:pointer;width:auto;flex:none}
+  .chip.on{border-color:var(--accent);color:var(--accent)}
+  a.chip{display:inline-block;text-decoration:none;color:var(--ink);background:var(--panel2)}
+  a.chip:hover{border-color:var(--accent);color:var(--accent)}
+  table{border-collapse:collapse;width:100%;font-size:12.5px}
+  th,td{text-align:right;padding:5px 7px;border-bottom:1px solid var(--line);white-space:nowrap}
+  th{position:sticky;top:0;background:var(--bg);color:var(--dim);font-weight:600;
+     font-size:11px;text-transform:uppercase;letter-spacing:.05em;cursor:pointer}
+  td.l,th.l{text-align:left}
+  tbody tr{cursor:pointer}
+  tbody tr:hover{background:#1b222c}
+  tbody tr.sel{background:#1f2c33;box-shadow:inset 3px 0 0 var(--accent)}
+  td.num{font-family:var(--mono)}
+  .front{color:var(--accent2)}
+  .bar{height:5px;border-radius:3px;background:#2a3340;overflow:hidden;min-width:46px}
+  .bar>i{display:block;height:100%;background:var(--accent)}
+  .prof{width:100%;font-size:12px;table-layout:fixed}
+  .prof th,.prof td{padding:2px;border:0}
+  .prof th{position:static;background:none;text-transform:none;letter-spacing:0;cursor:default}
+  .prof input{padding:3px;font-family:var(--mono);font-size:11px;text-align:right;width:100%;min-width:0}
+  .prof td.l{font-size:11.5px;font-family:var(--mono);color:var(--ink)}
+  .prof col.lab{width:64px} .prof col.w{width:34px}
+  progress{width:100%;height:7px}
+  .muted{color:var(--dim);font-size:12px}
+  .err{color:var(--bad);font-size:12px;white-space:pre-wrap}
+  #scatter{background:var(--panel);border:1px solid var(--line);border-radius:7px;max-width:100%}
+  .split{display:grid;grid-template-columns:1fr 330px;gap:14px;align-items:start}
+  .tabs{display:flex;gap:6px;margin-bottom:8px}
+  .dlist div{display:flex;align-items:center;gap:7px;margin:3px 0;font-size:12px}
+  .dlist span.n{width:122px;color:var(--dim)}
+  .dlist span.v{width:58px;text-align:right;font-family:var(--mono)}
+  .rgwrap{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 18px}
+  .rgcard{width:152px;border:1px solid var(--line);border-radius:7px;padding:6px;
+          background:var(--panel);cursor:pointer}
+  .rgcard:hover{border-color:var(--accent)}
+  .rgcard.sel{border-color:var(--accent2)}
+  .rgcard svg{width:100%;height:auto;display:block;background:transparent}
+  .rgstat{font:11px var(--mono);color:var(--dim);display:flex;justify-content:space-between}
+  .rgh{height:96px;display:flex;flex-direction:column;align-items:center;justify-content:center;
+       font:16px var(--mono);color:var(--dim)}
+  .rgh span{font-size:10px;letter-spacing:.04em}
+  .rgpos{font-size:12px;color:var(--accent);letter-spacing:.08em;text-transform:uppercase;
+         border-top:1px solid var(--line);padding-top:8px;margin-top:4px}
+  .corecard{display:flex;gap:14px;align-items:center;background:var(--panel);
+            border:1px solid var(--line);border-radius:8px;padding:10px;margin-bottom:12px;
+            flex-wrap:wrap}
+  .warn{color:var(--accent2);font-size:12px;margin-top:4px}
+  #boot{position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;
+        justify-content:center;flex-direction:column;gap:10px;z-index:50;color:var(--dim)}
+  @media (max-width:980px){
+    .wrap{grid-template-columns:1fr;height:auto}
+    .main{height:auto}.viewerwrap{height:320px}.split{grid-template-columns:1fr}
+    .side{border-right:0;border-bottom:1px solid var(--line)}
+  }
+</style>
+</head>
+<body>
+<div id="boot"><div>Loading RDKit and the conformer generator…</div>
+  <div class="muted" id="bootmsg">first load pulls about 9 MB, then it is cached</div></div>
+
+<header>
+  <h1>Shape &amp; Profile</h1>
+  <span class="sub">3D shape + pharmacophore overlay ranked against an editable property
+    profile — all in the browser</span>
+</header>
+
+<div class="wrap">
+  <div class="side">
+    <fieldset>
+      <legend>Query</legend>
+      <label>SMILES, or a 3D molblock to keep its coordinates</label>
+      <textarea id="query" spellcheck="false">CC(C)C(=O)COc1nc(N)nc2[nH]cnc12</textarea>
+      <div class="row" style="margin-top:6px;flex-wrap:wrap">
+        <button class="chip" data-q="CC(C)C(=O)COc1nc(N)nc2[nH]cnc12">purine fragment</button>
+        <button class="chip" data-q="CC(=O)Nc1ccc(O)cc1">paracetamol</button>
+        <button class="chip" data-q="Cn1cnc2c1c(=O)n(C)c(=O)n2C">caffeine</button>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Library</legend>
+      <select id="library"></select>
+      <div class="muted" id="libdesc" style="margin-top:5px"></div>
+      <label>…or paste SMILES (one per line, optional name)</label>
+      <textarea id="libtext" spellcheck="false" placeholder="CCO ethanol&#10;c1ccccc1 benzene"></textarea>
+      <label>…or load a file (.smi, .txt, .csv)</label>
+      <input type="file" id="libfile" accept=".smi,.txt,.csv">
+    </fieldset>
+
+    <fieldset>
+      <legend>Alignment</legend>
+      <label>Conformers per molecule: <b id="nconfsv">3</b></label>
+      <input type="range" id="nconfs" min="1" max="20" value="3">
+      <label>Optimiser shape/colour balance: <b id="optv">0.60</b>
+        <span class="muted">(1 = shape only)</span></label>
+      <input type="range" id="optparam" min="0" max="1" step="0.05" value="0.6">
+      <label>Search effort per conformer: <b id="effv">220</b> steps</label>
+      <input type="range" id="effort" min="80" max="600" step="20" value="220">
+      <label style="margin-top:8px"><input type="checkbox" id="minimise" style="width:auto">
+        MMFF minimise conformers (slower)</label>
+    </fieldset>
+
+    <fieldset>
+      <legend>Scoring weights</legend>
+      <label>Shape vs colour inside the 3D score: <b id="wcv">0.5</b></label>
+      <input type="range" id="wcolour" min="0" max="2" step="0.1" value="0.5">
+      <label>3D similarity weight: <b id="w3v">1.0</b></label>
+      <input type="range" id="w3d" min="0" max="3" step="0.1" value="1">
+      <label>Property profile weight: <b id="wpv">1.0</b></label>
+      <input type="range" id="wprop" min="0" max="3" step="0.1" value="1">
+      <label>Combine</label>
+      <select id="combine">
+        <option value="mean">weighted mean (trade-offs allowed)</option>
+        <option value="geometric">geometric mean (one failure sinks it)</option>
+      </select>
+    </fieldset>
+
+    <fieldset>
+      <legend>Property profile</legend>
+      <div class="tabs" id="presets"></div>
+      <label style="margin-top:0">Weight 0 switches a property off. Blank bound = no penalty
+        on that side.</label>
+      <table class="prof">
+        <colgroup><col class="lab"><col class="w"><col><col><col><col></colgroup>
+        <thead><tr><th class="l">prop</th><th>w</th><th>min</th><th>ideal&gt;</th>
+          <th>&lt;ideal</th><th>max</th></tr></thead>
+        <tbody id="profbody"></tbody>
+      </table>
+      <label>Aggregate</label>
+      <select id="profmode">
+        <option value="mean">weighted mean</option>
+        <option value="geometric">weighted geometric mean</option>
+      </select>
+    </fieldset>
+
+    <button class="primary" id="run">Align &amp; rank</button>
+    <div style="margin-top:8px"><progress id="prog" value="0" max="1" hidden></progress>
+      <div class="muted" id="status"></div><div class="err" id="error"></div></div>
+  </div>
+
+  <div class="main">
+    <div class="viewerwrap">
+      <div id="viewer"></div>
+      <div class="viewbar">
+        <button class="chip on" id="tgQuery">query</button>
+        <button class="chip" id="tgSurf">query surface</button>
+        <button class="chip" id="tgHs">hydrogens</button>
+        <button class="chip" id="tgSpin">spin</button>
+        <button class="chip" id="tgReset">recentre</button>
+      </div>
+      <div class="viewinfo" id="viewinfo">No pose loaded.</div>
+    </div>
+
+    <div class="results">
+      <div class="tabs" id="viewtabs">
+        <button class="chip on" data-v="hits">ranked hits</button>
+        <button class="chip" data-v="rg">R-groups</button>
+      </div>
+
+      <div id="panelHits"><div class="split">
+        <div>
+          <div class="row" style="margin-bottom:8px;flex-wrap:wrap">
+            <div class="muted" id="hitcount"></div>
+            <div style="flex:none">
+              <button class="chip" id="dlsdf">aligned SDF</button>
+              <button class="chip" id="dlcsv">scores CSV</button></div>
+          </div>
+          <table id="hits">
+            <thead><tr>
+              <th class="l" data-k="rank">#</th><th class="l" data-k="name">name</th>
+              <th data-k="shape">shape</th><th data-k="colour">colour</th>
+              <th data-k="score_3d">3D</th><th data-k="property_score">profile</th>
+              <th data-k="score">combined</th><th data-k="mw">MW</th>
+              <th data-k="clogp">cLogP</th><th data-k="tpsa">TPSA</th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div>
+          <canvas id="scatter" width="330" height="300"></canvas>
+          <div class="muted" style="margin:4px 0 10px">3D similarity (x) vs property
+            desirability (y). Orange = Pareto front. Click a point to load its pose.</div>
+          <div id="detail"></div>
+        </div>
+      </div></div>
+
+      <div id="panelRG" hidden>
+        <div class="row" style="margin-bottom:10px;align-items:flex-end;flex-wrap:wrap">
+          <div style="flex:0 0 110px"><label style="margin-top:0">top hits</label>
+            <input type="number" id="rgTop" value="25" min="2" max="200"></div>
+          <div><label style="margin-top:0">core SMARTS (blank = find the MCS)</label>
+            <input id="rgCore" spellcheck="false" placeholder="e.g. c1ccc2[nH]cnc2c1"></div>
+          <div style="flex:0 0 120px"><button id="rgRun">decompose</button></div>
+        </div>
+        <div id="rgOut"><div class="muted">Run an alignment first, then decompose the ranked
+          hits into a common core and its substituents.</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="vendor/3Dmol-min.js"></script>
+<script src="vendor/RDKit_minimal.js"></script>
+<script src="js/chem.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

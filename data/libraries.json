@@ -5,7 +5,8 @@
   "count": 47,
   "description": "47 purine-like CDK2 fragments (ZINC ids), bundled with RDKit. Small and fast - good for a first run.",
   "n_confs": 10,
-  "mean_confs": 7.8
+  "mean_confs": 7.8,
+  "bundled": true
  },
  {
   "id": "chembl_series_1017",
@@ -13,7 +14,8 @@
   "count": 1017,
   "description": "The full congeneric series from RDKit's FreeWilson data (ChEMBL assay CHEMBL2321810). Shape scores cluster high, so the profile does the discriminating.",
   "n_confs": 10,
-  "mean_confs": 9.6
+  "mean_confs": 9.6,
+  "bundled": true
  },
  {
   "id": "nci_diverse_300",
@@ -21,6 +23,7 @@
   "count": 299,
   "description": "300 diverse compounds sampled from the NCI set bundled with RDKit. Shape and profile pull in different directions.",
   "n_confs": 10,
-  "mean_confs": 5.9
+  "mean_confs": 5.9,
+  "bundled": true
  }
 ]

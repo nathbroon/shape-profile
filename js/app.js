@@ -5,6 +5,8 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 
 let RDKit = null;
+let CONFIG = null;
+let RUN = null;           // provenance of the last run, for export and audit
 let PROFILE = [];
 let PROP_KEYS = [];
 let LIBRARIES = [];
@@ -829,6 +831,8 @@ async function run() {
       seed: 42,
     };
 
+    const startedIso = new Date().toISOString();
+    captureRun(items, own ? 'user' : 'bundled', startedIso);
     const started = Date.now();
     let done = 0;
     let failed = 0;
@@ -862,6 +866,12 @@ async function run() {
 
     rescore();
     const secs = ((Date.now() - started) / 1000).toFixed(1);
+    if (RUN) {
+      RUN.run.finished_utc = new Date().toISOString();
+      RUN.run.seconds = +secs;
+      RUN.run.molecules_aligned = RESULTS.length;
+      RUN.run.molecules_skipped = failed;
+    }
     $('#status').textContent = `${done} aligned in ${secs}s${failed ? ` · ${failed} skipped` : ''}`;
     if (RESULTS.length) {
       select(RESULTS[0].idx);
@@ -895,7 +905,10 @@ function download(name, text, mime) {
 function exportSDF() {
   if (!RESULTS.length) return;
   const parts = [];
-  if (QUERY_MOLBLOCK) parts.push(`${QUERY_MOLBLOCK}\n>  <role>\nquery\n\n$$$$`);
+  if (QUERY_MOLBLOCK) {
+    const prov = RUN ? `>  <run_provenance>\n${JSON.stringify(RUN)}\n\n` : '';
+    parts.push(`${QUERY_MOLBLOCK}\n>  <role>\nquery\n\n${prov}$$$$`);
+  }
   RESULTS.forEach((r) => {
     const mb = POSES.get(r.idx);
     if (!mb) return;
@@ -914,7 +927,18 @@ function exportCSV() {
   if (!RESULTS.length) return;
   const head = ['rank', 'name', 'smiles', 'shape', 'colour', 'score_3d', 'property_score',
     'combined_score', 'pareto'].concat(PROP_KEYS);
-  const lines = [head.join(',')];
+  // a short provenance preamble, commented so it is easy to skip
+  const lines = [];
+  if (RUN) {
+    lines.push(`# ${RUN.tool.name} v${RUN.tool.version} · RDKit ${RUN.engine.rdkit_wasm}`);
+    lines.push(`# run ${RUN.run.started_utc} · ${RUN.run.molecules_aligned} aligned `
+      + `· ${RUN.settings.conformers_used} conformers · library ${RUN.library.name}`);
+    lines.push(`# query ${RUN.query.input}`);
+    lines.push(`# weights 3D ${RUN.settings.weight_3d} profile `
+      + `${RUN.settings.weight_profile} (${RUN.settings.combine}) · full provenance in the `
+      + 'JSON run report');
+  }
+  lines.push(head.join(','));
   RESULTS.forEach((r) => {
     lines.push([r.rank, `"${r.name}"`, r.smiles, fmt(r.shape, 4), fmt(r.colour, 4),
       fmt(r.score_3d, 4), fmt(r.property_score, 4), fmt(r.score, 4), r.pareto ? 1 : 0]
@@ -1098,6 +1122,176 @@ function renderRG() {
             <div class="rgwrap">${cards}</div>`;
   }).join('');
   $('#rgOut').innerHTML = head + body;
+}
+
+/* ------------------------------------------------- deployment configuration */
+
+const CONFIG_DEFAULTS = {
+  version: '0.0.0',
+  branding: { title: 'Shape & Profile', subtitle: '', organisation: '', accent: '' },
+  defaults: { preset: 'oral', conformers: 5, library: '' },
+  libraries: { showBundled: true, allowPaste: true },
+  support: { contact: '', docsUrl: '' },
+  profiles: {},
+};
+
+async function loadConfig() {
+  let loaded = {};
+  try {
+    const res = await fetch('config.json', { cache: 'no-cache' });
+    if (res.ok) loaded = await res.json();
+  } catch (err) { loaded = {}; }
+  CONFIG = {
+    ...CONFIG_DEFAULTS, ...loaded,
+    branding: { ...CONFIG_DEFAULTS.branding, ...(loaded.branding || {}) },
+    defaults: { ...CONFIG_DEFAULTS.defaults, ...(loaded.defaults || {}) },
+    libraries: { ...CONFIG_DEFAULTS.libraries, ...(loaded.libraries || {}) },
+    support: { ...CONFIG_DEFAULTS.support, ...(loaded.support || {}) },
+    profiles: loaded.profiles || {},
+  };
+
+  // house profiles from the deployment sit alongside the built-in presets
+  Object.entries(CONFIG.profiles).forEach(([name, spec]) => {
+    if (name && spec && typeof spec === 'object') Chem.PRESETS[name] = spec;
+  });
+
+  const b = CONFIG.branding;
+  if (b.title) {
+    $('#brandName').textContent = b.title;
+    document.title = `${b.title} — 3D similarity and property profile screening`;
+  }
+  if (b.subtitle) $('#brandTag').textContent = b.subtitle;
+  $('#brandOrg').textContent = b.organisation || '';
+  if (b.accent) document.documentElement.style.setProperty('--accent', b.accent);
+  if (!CONFIG.libraries.allowPaste) $('#owndet').hidden = true;
+}
+
+function buildLine() {
+  const bits = [`v${CONFIG.version}`, `RDKit ${RDKit.version()}`,
+    `${PROP_KEYS.length} properties`];
+  $('#buildline').textContent = `${bits.join(' · ')}\nnothing leaves this browser`;
+}
+
+/* Everything needed to reproduce a run, and to say what was and was not sent
+   anywhere. Exported with the results. */
+function captureRun(items, source, started) {
+  const lib = LIBRARIES.find((l) => l.id === libraryId);
+  RUN = {
+    tool: { name: CONFIG.branding.title || 'Shape & Profile', version: CONFIG.version },
+    engine: {
+      rdkit_wasm: RDKit.version(),
+      alignment: 'Gaussian shape + colour overlay, Nelder-Mead over 6 inertial starts',
+      colour_alpha: 2.0,
+      shape_radius_angstrom: 1.7,
+      conformers_source: source === 'bundled' ? 'precomputed ETKDG/MMFF pack'
+        : 'generated in-browser (OpenChemLib)',
+    },
+    run: {
+      started_utc: started,
+      finished_utc: null,
+      seconds: null,
+      workers: POOL.length,
+      molecules_submitted: items.length,
+      molecules_aligned: null,
+      molecules_skipped: null,
+    },
+    query: {
+      input: $('#query').value.trim().split('\n')[0].slice(0, 400),
+      kind: QUERY_MOLBLOCK && $('#query').value.includes('V2000') ? 'molblock (as supplied)'
+        : 'SMILES (conformer generated here)',
+    },
+    library: source === 'bundled'
+      ? { id: libraryId, name: lib ? lib.name : libraryId, compounds: items.length,
+          conformers_per_molecule: lib ? lib.n_confs : null, origin: 'bundled pack' }
+      : { id: 'user-supplied', name: 'pasted or dropped by the user',
+          compounds: items.length, origin: 'never transmitted' },
+    settings: {
+      conformers_used: setting('nconfs'),
+      optimiser_shape_vs_colour: setting('optparam'),
+      search_effort: setting('effort'),
+      weight_colour_in_3d: setting('wcolour'),
+      weight_3d: setting('w3d'),
+      weight_profile: setting('wprop'),
+      combine: $('#combine').value,
+      profile_aggregate: $('#profmode').value,
+      mmff_minimise: $('#minimise').checked,
+    },
+    profile: PROFILE.map((p) => ({
+      property: p.key, label: p.label, weight: p.weight,
+      min: p.lo_hard, ideal_from: p.lo_ideal, ideal_to: p.hi_ideal, max: p.hi_hard,
+    })),
+    data_handling: 'All computation ran in this browser. No structure, score or '
+      + 'identifier was transmitted; the page is restricted to its own origin by '
+      + 'Content-Security-Policy connect-src self.',
+  };
+  return RUN;
+}
+
+function runReport() {
+  return {
+    ...(RUN || {}),
+    results: RESULTS.map((r) => ({
+      rank: r.rank, name: r.name, smiles: r.smiles,
+      shape: +fmt(r.shape, 4), colour: +fmt(r.colour, 4), score_3d: +fmt(r.score_3d, 4),
+      property_score: +fmt(r.property_score, 4), combined: +fmt(r.score, 4),
+      pareto_front: !!r.pareto, conformers: r.n_confs, properties: r.props,
+    })),
+  };
+}
+
+function showDialog(html) {
+  $('#infoBody').innerHTML = html;
+  const dlg = $('#infoDlg');
+  if (typeof dlg.showModal === 'function') dlg.showModal();
+  else dlg.setAttribute('open', '');
+}
+
+function showLocalInfo() {
+  showDialog(`<h3>Where your structures go</h3>
+    <p>Nowhere. Every step — conformers, alignment, descriptors, depictions,
+    clustering of R-groups — runs inside this browser tab on your machine.</p>
+    <h4>What the page loads</h4>
+    <ul>
+      <li>its own HTML, CSS and JavaScript</li>
+      <li><code>vendor/RDKit_minimal.wasm</code> — RDKit ${RDKit.version()}, compiled to
+        WebAssembly</li>
+      <li><code>vendor/openchemlib-full.js</code> — only when you paste structures that
+        need 3D coordinates</li>
+      <li><code>data/*.confs.json</code> — the demo library you pick</li>
+    </ul>
+    <p>All of those come from this server and nothing else. The page carries a
+    Content-Security-Policy with <code>connect-src 'self'</code>, so the browser itself
+    refuses any connection to another host: a structure typed here cannot be sent
+    out, even by mistake.</p>
+    <h4>What is stored</h4>
+    <p>One <code>localStorage</code> entry (<code>shape-profile:v1</code>) holding your
+    profile, settings, pane sizes and the last query, so the tool opens where you left
+    it. <em>Reset settings and profile</em> clears it. There is no telemetry, no
+    analytics and no cookies.</p>
+    <h4>Verifying it</h4>
+    <p>Open DevTools → Network, run a search, and watch: no request leaves the
+    origin. Or disconnect from the network after the page loads — everything still
+    works.</p>`);
+}
+
+function showRunInfo() {
+  if (!RUN) {
+    showDialog('<h3>Run details</h3><p>Run a search first.</p>');
+    return;
+  }
+  showDialog(`<h3>Run details</h3>
+    <p>Everything needed to reproduce this run. The same block is written into the
+    SDF and JSON exports.</p>
+    <pre>${JSON.stringify(RUN, null, 2).replace(/</g, '&lt;')}</pre>
+    <div style="margin-top:10px"><button class="ghost" id="dljson">download run
+      report (JSON, with all scores)</button></div>`);
+  const btn = $('#dljson');
+  if (btn) {
+    btn.onclick = () => download(
+      `shape_profile_run_${(RUN.run.started_utc || '').slice(0, 19).replace(/[:T]/g, '')}.json`,
+      JSON.stringify(runReport(), null, 2), 'application/json',
+    );
+  }
 }
 
 /* ------------------------------------------------------------- saved state */
@@ -1295,6 +1489,9 @@ function wire() {
   $('#dlcsv').onclick = exportCSV;
   $('#rgRun').onclick = rgroups;
   $('#resetall').onclick = resetAll;
+  $('#localBtn').onclick = showLocalInfo;
+  $('#runinfo').onclick = showRunInfo;
+  $('#infoClose').onclick = () => $('#infoDlg').close();
 
   $('#presets').onclick = (e) => {
     if (e.target.matches('.chip')) applyPreset(e.target.textContent);
@@ -1373,6 +1570,7 @@ async function boot() {
   viewer = $3Dmol.createViewer($('#viewer'), { backgroundColor: '#0a0d12' });
   RDKit = await initRDKitModule({ locateFile: () => 'vendor/RDKit_minimal.wasm' });
 
+  await loadConfig();
   const probe = RDKit.get_mol('CC(=O)Nc1ccc(O)cc1');
   const props = Chem.mapDescriptors(JSON.parse(probe.get_descriptors()));
   probe.delete();
@@ -1382,12 +1580,24 @@ async function boot() {
     .map((k) => `<button class="chip">${k}</button>`).join('');
   buildSettings();
   bindCurves();
-  applyPreset('oral');
+  const wanted = CONFIG.defaults.preset;
+  applyPreset(Chem.PRESETS[wanted] ? wanted : 'oral');
+  if (CONFIG.defaults.conformers) {
+    const el = $('#nconfs');
+    el.value = CONFIG.defaults.conformers;
+    el.dispatchEvent(new Event('input'));
+  }
 
   try {
     LIBRARIES = await (await fetch('data/libraries.json')).json();
   } catch (err) { LIBRARIES = []; }
-  libraryId = LIBRARIES.length ? LIBRARIES[0].id : null;
+  if (!CONFIG.libraries.showBundled) {
+    LIBRARIES = LIBRARIES.filter((l) => l.bundled === false);
+  }
+  libraryId = (CONFIG.defaults.library
+    && LIBRARIES.some((l) => l.id === CONFIG.defaults.library))
+    ? CONFIG.defaults.library
+    : (LIBRARIES.length ? LIBRARIES[0].id : null);
 
   const restored = loadState();
   if (!LIBRARIES.some((l) => l.id === libraryId)) {
@@ -1399,6 +1609,7 @@ async function boot() {
 
   wire();
   bindGutters();
+  buildLine();
   window.addEventListener('resize', () => {
     viewer.resize();
     if (RESULTS.length) drawScatter();

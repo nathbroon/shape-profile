@@ -1,0 +1,48 @@
+name: validate
+
+# The browser engine reimplements RDKit's Gaussian overlay, so every push is
+# checked against RDKit itself rather than against stored expectations.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install rdkit numpy playwright
+          python -m playwright install --with-deps chromium
+
+      - name: Serve the app
+        run: |
+          python -m http.server 8899 --bind 127.0.0.1 &
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:8899/config.json > /dev/null && break
+            sleep 1
+          done
+
+      - name: Agreement with RDKit, and an interface smoke test
+        run: python tools/ci_check.py
+
+      - name: Screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: /tmp/ui2_*.png
+          if-no-files-found: ignore
+          retention-days: 7

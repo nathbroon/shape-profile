@@ -4,6 +4,22 @@
 <meta charset="utf-8">
 <title>Shape &amp; Profile — 3D similarity and property profile screening</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- Everything is served from this origin and nothing is sent anywhere. The
+     policy below is what enforces that: connect-src 'self' means the page
+     cannot open a connection to any other host, so structures entered here
+     cannot leave the browser even by accident. -->
+<meta http-equiv="Content-Security-Policy" content="
+  default-src 'self';
+  script-src 'self' 'wasm-unsafe-eval';
+  style-src 'self' 'unsafe-inline';
+  img-src 'self' data: blob:;
+  font-src 'self';
+  connect-src 'self';
+  worker-src 'self' blob:;
+  object-src 'none';
+  base-uri 'none';
+  form-action 'none'">
+<!-- frame-ancestors only works as an HTTP header; deploy/nginx.conf sets it -->
 <meta name="description" content="Overlay a compound library on a query in 3D and rank the hits on shape, pharmacophore and an editable property profile. Runs entirely in the browser.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>⬣</text></svg>">
 <style>
@@ -233,6 +249,25 @@
          color:var(--ink2);font-size:12px;cursor:pointer}
   .ghost:hover{border-color:var(--accent);color:var(--accent)}
 
+  .brand .org{font-size:12px;color:var(--ink2);border-left:1px solid var(--line);
+              padding-left:9px;margin-left:2px}
+  .pill.local{cursor:pointer}
+  .pill.local:hover{border-color:var(--accent);color:var(--ink)}
+  .build{margin-top:7px;font-size:10.5px;color:var(--dim);font-family:var(--mono);
+         line-height:1.5}
+  dialog{border:1px solid var(--line);border-radius:12px;background:var(--card);
+         color:var(--ink);max-width:620px;width:calc(100% - 40px);padding:18px;
+         box-shadow:0 20px 60px #000a}
+  dialog::backdrop{background:#000a}
+  .dlgbody h3{margin:0 0 10px;font-size:14px}
+  .dlgbody h4{margin:14px 0 5px;font-size:11px;text-transform:uppercase;
+              letter-spacing:.08em;color:var(--accent)}
+  .dlgbody p,.dlgbody li{font-size:12.5px;color:var(--ink2);line-height:1.55}
+  .dlgbody ul{margin:4px 0;padding-left:18px}
+  .dlgbody code,.dlgbody pre{font-family:var(--mono);font-size:11.5px;color:var(--ink)}
+  .dlgbody pre{background:var(--bg);border:1px solid var(--line);border-radius:7px;
+               padding:9px;overflow:auto;max-height:260px;white-space:pre-wrap;
+               word-break:break-all}
   #boot{position:fixed;inset:0;background:var(--bg);display:grid;place-items:center;z-index:50}
   #boot .inner{text-align:center;color:var(--dim);max-width:320px}
   #boot .mark{font-size:34px;color:var(--accent);display:block;margin-bottom:10px}
@@ -310,11 +345,21 @@
 </div></div>
 
 <header>
-  <div class="brand"><span class="mark">⬣</span> Shape &amp; Profile
-    <span class="tag">3D shape + pharmacophore overlay, ranked on your property profile</span></div>
+  <div class="brand"><span class="mark">⬣</span> <span id="brandName">Shape &amp; Profile</span>
+    <span class="org" id="brandOrg"></span>
+    <span class="tag" id="brandTag">3D shape + pharmacophore overlay, ranked on your
+      property profile</span></div>
   <div class="spacer"></div>
   <div class="headstat" id="headstat"></div>
+  <button class="pill local" id="localBtn" title="what this page loads and sends">
+    <span class="dot" style="background:var(--good)"></span> runs locally</button>
 </header>
+
+<dialog id="infoDlg">
+  <div class="dlgbody" id="infoBody"></div>
+  <div style="text-align:right;margin-top:12px">
+    <button class="ghost" id="infoClose">close</button></div>
+</dialog>
 
 <div class="layout">
   <!-- ============================================================ rail -->
@@ -376,6 +421,7 @@
       <div class="track"><i id="trackfill"></i></div>
       <div class="runmeta"><span id="status">Ready</span><span id="estimate"></span></div>
       <div class="err" id="error"></div>
+      <div class="build" id="buildline"></div>
     </div>
   </aside>
 
@@ -409,6 +455,7 @@
           <button class="ghost" id="toggleview">table view</button>
           <button class="ghost" id="dlsdf">SDF</button>
           <button class="ghost" id="dlcsv">CSV</button>
+          <button class="ghost" id="runinfo">run details</button>
         </div>
       </nav>
 

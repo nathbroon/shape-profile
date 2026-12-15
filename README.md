@@ -5,10 +5,18 @@ pharmacophore ("colour") similarity — and rank the hits against an **editable
 property profile** rather than on shape alone.
 
 It runs entirely in your browser — built for desktop Chrome, usable on a
-phone. No install, no server, no upload: the structures never leave the
-machine. Open the page and press *Align &amp; rank*.
+phone. No install, no server, no account, no upload: structures never leave the
+machine, and the page carries a Content-Security-Policy that makes the browser
+enforce it rather than take the claim on trust.
 
 **[Open the app →](https://nathbroon.github.io/shape-profile/)**
+
+| | |
+| --- | --- |
+| **Deploying it internally** | [DEPLOYMENT.md](DEPLOYMENT.md) — static hosting, container, air-gapped, branding and your own libraries |
+| **Data handling** | [SECURITY.md](SECURITY.md) — what loads, what is stored, and how to verify nothing is sent |
+| **Does it agree with RDKit?** | [VALIDATION.md](VALIDATION.md) — the comparisons, the numbers, and the known limitations |
+| **Licences** | [LICENSE](LICENSE) (MIT) and [THIRD-PARTY.md](THIRD-PARTY.md) |
 
 ![ranked hits](docs/web-hits.png)
 
@@ -138,6 +146,31 @@ is cached after the first visit.
 * Your profile, settings, query and pane sizes are remembered between visits —
   *reset settings and profile* at the bottom of the rail clears them.
 
+## Using your own compounds
+
+Paste or drop a few hundred SMILES straight into the page; they are embedded in
+the browser at roughly half a second each. For a real collection, build a
+conformer pack once on your own machine — your file is read locally and the
+resulting pack is a plain JSON file you host next to the app:
+
+```bash
+python tools/build_library.py compounds.sdf --id inhouse_set \
+    --name "In-house set" --confs 10
+```
+
+Then it loads instantly, like the bundled sets. A deployment can hide the demo
+libraries entirely, set its own house property profiles as the defaults, and
+rebrand the header, all from `config.json` — see
+[DEPLOYMENT.md](DEPLOYMENT.md).
+
+## Reproducibility
+
+Every run records its provenance: application and RDKit versions, the query,
+the library and its conformer depth, every weight and bound of the profile,
+and the timing. *Run details* shows it, the exported SDF carries it as a
+`run_provenance` tag, the CSV header summarises it, and a full JSON report with
+every score can be downloaded alongside.
+
 ## Bundled libraries
 
 All three ship with RDKit itself:
@@ -171,7 +204,8 @@ limits.
 
 ## Licence and credits
 
-Built on RDKit (BSD-3), OpenChemLib (BSD-3) and 3Dmol.js (BSD-3); the shape
-overlay follows the Gaussian-volume approach of Grant &amp; Pickup and the
-shape-it implementation from Silicos-it. Demo structures come from the data
-bundled with RDKit.
+MIT, see [LICENSE](LICENSE). Built on RDKit, OpenChemLib and 3Dmol.js, all
+BSD-3-Clause and vendored rather than loaded from a CDN — versions and demo
+data provenance are in [THIRD-PARTY.md](THIRD-PARTY.md). The shape overlay
+follows the Gaussian-volume approach of Grant &amp; Pickup and the shape-it
+implementation from Silicos-it.

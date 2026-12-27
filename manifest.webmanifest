@@ -1,0 +1,33 @@
+{
+  "name": "Shape & Profile — 3D similarity and property profile screening",
+  "short_name": "Shape & Profile",
+  "description": "Overlay a compound library on a query molecule in 3D — Gaussian shape and pharmacophore similarity — and rank the hits against an editable property profile. Runs entirely in the browser; structures are never uploaded.",
+  "id": "/shape-profile/",
+  "start_url": ".",
+  "scope": ".",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0e1116",
+  "theme_color": "#0e1116",
+  "categories": ["science", "productivity", "utilities"],
+  "lang": "en-GB",
+  "dir": "ltr",
+  "icons": [
+    { "src": "assets/icon.svg", "type": "image/svg+xml", "sizes": "any" },
+    { "src": "assets/icon-192.png", "type": "image/png", "sizes": "192x192" },
+    { "src": "assets/icon-256.png", "type": "image/png", "sizes": "256x256" },
+    { "src": "assets/icon-512.png", "type": "image/png", "sizes": "512x512" },
+    { "src": "assets/icon-maskable-512.png", "type": "image/png", "sizes": "512x512",
+      "purpose": "maskable" }
+  ],
+  "screenshots": [
+    { "src": "assets/screenshots/wide-hits.png", "type": "image/png", "sizes": "1280x800",
+      "form_factor": "wide", "label": "Ranked hits with the aligned pose and score breakdown" },
+    { "src": "assets/screenshots/wide-tradeoff.png", "type": "image/png", "sizes": "1280x800",
+      "form_factor": "wide", "label": "3D similarity against property desirability, with the Pareto front" },
+    { "src": "assets/screenshots/wide-rgroups.png", "type": "image/png", "sizes": "1280x800",
+      "form_factor": "wide", "label": "R-group table: a common core and its substituents, scored" },
+    { "src": "assets/screenshots/narrow-hits.png", "type": "image/png", "sizes": "390x844",
+      "form_factor": "narrow", "label": "Ranked hits on a phone" }
+  ]
+}

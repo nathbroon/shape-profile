@@ -21,7 +21,27 @@
   form-action 'none'">
 <!-- frame-ancestors only works as an HTTP header; deploy/nginx.conf sets it -->
 <meta name="description" content="Overlay a compound library on a query in 3D and rank the hits on shape, pharmacophore and an editable property profile. Runs entirely in the browser.">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>⬣</text></svg>">
+<link rel="icon" href="favicon.ico" sizes="48x48">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml" sizes="any">
+<link rel="apple-touch-icon" href="assets/icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0e1116">
+<meta name="apple-mobile-web-app-title" content="Shape &amp; Profile">
+<meta name="application-name" content="Shape &amp; Profile">
+
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Shape &amp; Profile">
+<meta property="og:title" content="Shape &amp; Profile — 3D similarity and property profile screening">
+<meta property="og:description" content="Overlay a compound library on a query in 3D — shape and pharmacophore — and rank the hits against an editable property profile. Runs entirely in the browser; nothing is uploaded.">
+<meta property="og:image" content="https://nathbroon.github.io/shape-profile/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Ranked hits with aligned 3D poses and property desirability curves">
+<meta property="og:url" content="https://nathbroon.github.io/shape-profile/">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Shape &amp; Profile — 3D similarity and property profile screening">
+<meta name="twitter:description" content="Gaussian shape and pharmacophore overlay, ranked on an editable property profile. All in the browser.">
+<meta name="twitter:image" content="https://nathbroon.github.io/shape-profile/assets/og-image.png">
 <style>
   :root{
     --bg:#0e1116; --rail:#141921; --card:#192029; --card2:#1f2731; --line:#2b3542;
@@ -33,6 +53,9 @@
     --r:10px; --shadow:0 2px 10px #0006;
   }
   *{box-sizing:border-box}
+  /* several elements here set display, which otherwise beats the hidden
+     attribute and leaves empty furniture on screen */
+  [hidden]{display:none !important}
   html,body{margin:0;height:100%}
   body{background:var(--bg);color:var(--ink);font:14px/1.5 var(--sans);overflow:hidden}
   button,input,select,textarea{font:inherit;color:inherit}
@@ -44,7 +67,7 @@
   header{height:52px;display:flex;align-items:center;gap:14px;padding:0 16px;
          border-bottom:1px solid var(--line);background:var(--rail)}
   .brand{display:flex;align-items:baseline;gap:9px;font-weight:650;letter-spacing:.1px}
-  .brand .mark{color:var(--accent);font-size:17px}
+  .brand img.mark{width:24px;height:24px;display:block;flex:none}
   .brand .tag{font-weight:400;font-size:12.5px;color:var(--dim)}
   header .spacer{flex:1}
   .headstat{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--dim)}
@@ -160,8 +183,16 @@
   .mbar{height:4px;border-radius:2px;background:#273040;margin-top:3px;overflow:hidden}
   .mbar>i{display:block;height:100%;background:var(--accent)}
   .empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--dim);
-         font-size:13px;text-align:center;padding:24px;z-index:3}
-  .empty[hidden]{display:none}
+         font-size:13px;text-align:center;padding:18px;z-index:3;overflow:auto}
+  .firstrun{max-width:400px;text-align:left;opacity:.94;display:flex;
+            flex-direction:column;align-items:flex-start;gap:2px}
+  .firstrun img{opacity:.9;margin-bottom:4px;align-self:center}
+  .firstrun h2{margin:0 0 6px;font-size:15px;color:var(--ink);font-weight:650;
+               align-self:center}
+  .firstrun ol{margin:0;padding-left:19px}
+  .firstrun li{margin:3px 0;font-size:12.5px;line-height:1.45}
+  .firstrun li b{color:var(--ink2)}
+  .firstrun p{margin:8px 0 0;font-size:12px;color:var(--ink2);align-self:center}
 
   /* --------------------------------------------------------- results */
   .results{display:flex;flex-direction:column;min-height:0}
@@ -270,7 +301,7 @@
                word-break:break-all}
   #boot{position:fixed;inset:0;background:var(--bg);display:grid;place-items:center;z-index:50}
   #boot .inner{text-align:center;color:var(--dim);max-width:320px}
-  #boot .mark{font-size:34px;color:var(--accent);display:block;margin-bottom:10px}
+  #boot img{display:block;margin:0 auto}
   .spin{width:22px;height:22px;border:2px solid var(--line2);border-top-color:var(--accent);
         border-radius:50%;margin:14px auto 0;animation:sp 1s linear infinite}
   @keyframes sp{to{transform:rotate(360deg)}}
@@ -338,14 +369,15 @@
 <body>
 
 <div id="boot"><div class="inner">
-  <span class="mark">⬣</span>
-  <div style="color:var(--ink);font-weight:600;margin-bottom:4px">Shape &amp; Profile</div>
+  <img src="assets/logo.svg" width="64" height="64" alt="">
+  <div style="color:var(--ink);font-weight:600;margin:10px 0 4px">Shape &amp; Profile</div>
   <div id="bootmsg">Loading the chemistry toolkit — about 12 MB the first time, cached after that.</div>
   <div class="spin"></div>
 </div></div>
 
 <header>
-  <div class="brand"><span class="mark">⬣</span> <span id="brandName">Shape &amp; Profile</span>
+  <div class="brand"><img class="mark" src="assets/logo.svg" width="24" height="24"
+    alt="" aria-hidden="true"> <span id="brandName">Shape &amp; Profile</span>
     <span class="org" id="brandOrg"></span>
     <span class="tag" id="brandTag">3D shape + pharmacophore overlay, ranked on your
       property profile</span></div>
@@ -430,7 +462,18 @@
   <section class="work">
     <div class="viewerwrap">
       <div id="viewer"></div>
-      <div class="empty" id="viewempty">The overlay appears here once you run a search.</div>
+      <div class="empty" id="viewempty">
+        <div class="firstrun">
+          <img src="assets/logo.svg" width="54" height="54" alt="">
+          <h2>Overlay a library on your query</h2>
+          <ol>
+            <li><b>Query</b> — SMILES, or a 3D molblock to keep its pose</li>
+            <li><b>Library</b> — a bundled set, or drop your own file</li>
+            <li><b>Profile</b> — drag the curves to describe what you want</li>
+          </ol>
+          <p>Then <b>Align &amp; rank</b> — it all runs here in the browser.</p>
+        </div>
+      </div>
       <div class="vtools">
         <button class="chip on" id="tgQuery">query</button>
         <button class="chip" id="tgSurf">surface</button>

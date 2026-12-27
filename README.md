@@ -45,8 +45,6 @@ front** on (3D similarity, property desirability): the compounds nothing else
 beats on one axis without giving something up on the other. The trade-off tab
 plots that directly.
 
-![trade-off](docs/web-tradeoff.png)
-
 The second tab turns the ranked hits into an **R-group table**: it finds the
 MCS over the top hits (or takes a core SMARTS you give it), decomposes against
 it, and summarises every substituent at every position by the mean scores of
@@ -145,6 +143,17 @@ is cached after the first visit.
 * Drag the dividers to resize the panes; double-click one to reset it.
 * Your profile, settings, query and pane sizes are remembered between visits —
   *reset settings and profile* at the bottom of the rail clears them.
+
+## Screens
+
+| | |
+| --- | --- |
+| ![trade-off](docs/web-tradeoff.png) | ![R-groups](docs/web-rgroups.png) |
+| **Trade-off** — 3D similarity against property desirability, Pareto front in orange | **R-groups** — the top hits decomposed into a shared core, every substituent scored |
+
+It installs as an app from Chrome's address bar (or Edge's *Apps* menu) if you
+would rather have it in its own window than a tab — same files, same offline
+behaviour.
 
 ## Using your own compounds
 

@@ -14,7 +14,8 @@ LABEL org.opencontainers.image.title="Shape & Profile" \
       org.opencontainers.image.licenses="MIT"
 
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
-COPY index.html config.json /usr/share/nginx/html/
+COPY index.html config.json manifest.webmanifest favicon.ico /usr/share/nginx/html/
+COPY assets/ /usr/share/nginx/html/assets/
 COPY js/     /usr/share/nginx/html/js/
 COPY vendor/ /usr/share/nginx/html/vendor/
 COPY data/   /usr/share/nginx/html/data/

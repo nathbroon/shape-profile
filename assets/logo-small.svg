@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <clipPath id="lsmall"><circle cx="186" cy="256" r="150"/></clipPath>
+  </defs>
+  
+  <g clip-path="url(#lsmall)">
+    <circle cx="326" cy="256" r="150" fill="#45c8bf" opacity="0.55"/>
+  </g>
+  <circle cx="186" cy="256" r="150" fill="none" stroke="#45c8bf" stroke-width="34"/>
+  <circle cx="326" cy="256" r="150" fill="none" stroke="#9b8cf0" stroke-width="34"/>
+</svg>
